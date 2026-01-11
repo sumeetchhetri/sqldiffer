@@ -1,6 +1,7 @@
 package trigger
 
 import (
+	"regexp"
 	"bytes"
 	sql "database/sql"
 	"fmt"
@@ -19,17 +20,20 @@ type PgTrigger struct {
 //GenerateNew -
 func (db *PgTrigger) GenerateNew(tr *pb2.Trigger, context interface{}) string {
 	var b bytes.Buffer
-	b.WriteString("\n")
-	b.WriteString(*tr.FunctionDef)
-	b.WriteString(";\nCREATE TRIGGER ")
-	b.WriteString(*tr.Name)
+	if tr.FunctionDef != nil && strings.TrimSpace(*tr.FunctionDef) != "" {
+		b.WriteString("\n")
+		b.WriteString(*tr.FunctionDef)
+		b.WriteString(";")
+	}
+	b.WriteString("\nCREATE TRIGGER ")
+	b.WriteString(c.PgQuoteIdent(*tr.Name))
 	b.WriteString(" ")
 	b.WriteString(*tr.When)
 	b.WriteString(" ")
 	b.WriteString(*tr.Action)
 	b.WriteString(" ON ")
-	b.WriteString(*tr.TableName)
-	b.WriteString(" FOR EACH ROW ")
+	b.WriteString(c.PgQuoteIdent(*tr.TableName))
+	b.WriteString(" ")
 	b.WriteString(*tr.Definition)
 	b.WriteString(";\n")
 	return b.String()
@@ -43,33 +47,40 @@ func (db *PgTrigger) GenerateUpd(tr *pb2.Trigger, context interface{}) string {
 	return b.String()
 }
 
-//GenerateDel -
+//GenerateDel - drops only the trigger; the function may be shared and GenerateNew uses CREATE OR REPLACE
 func (db *PgTrigger) GenerateDel(tr *pb2.Trigger, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString("\nDROP TRIGGER IF EXISTS ")
-	b.WriteString(*tr.Name)
-	b.WriteString(" ON ")
-	b.WriteString(*tr.TableName)
-	b.WriteString(";\nDROP FUNCTION IF EXISTS ")
-	b.WriteString(*tr.Function)
-	b.WriteString("();\n")
-	return b.String()
+	return "\nDROP TRIGGER IF EXISTS " + c.PgQuoteIdent(*tr.Name) + " ON " + c.PgQuoteIdent(*tr.TableName) + ";\n"
 }
 
 //Query -
 func (db *PgTrigger) Query(context interface{}) string {
 	return `select trigger_name, event_object_table, action_timing, event_manipulation, 
-		action_statement, '', '' from information_schema.triggers where trigger_schema = ANY (current_schemas(false))`
+		action_statement, action_orientation, COALESCE(action_condition, '')
+		from information_schema.triggers where trigger_schema = ANY (current_schemas(false))
+		order by event_object_table, trigger_name, event_manipulation`
 }
 
-//FromResult -
+var pgTrgFunc = regexp.MustCompile(`(?i)^execute\s+(?:procedure|function)\s+(.+?)\(`)
+
+//FromResult - columns 5..7 carry action_statement, action_orientation, action_condition
 func (db *PgTrigger) FromResult(rows *sql.Rows, context interface{}) *pb2.Trigger {
 	tr := c.GetTriggerFromRow(rows, context)
-	tr.Definition = proto.String(*tr.Function)
-	if strings.Index(strings.ToLower(*tr.Definition), "execute procedure ") == 0 {
-		*tr.Function = strings.Replace(strings.ToLower(*tr.Definition), "execute procedure ", "", 1)
-		*tr.Function = strings.Replace(*tr.Function, "()", "", 1)
+	stmt, orient, cond := *tr.Function, *tr.FunctionDef, *tr.Definition
+	def := "FOR EACH " + orient
+	if cond != "" {
+		def += " WHEN " + cond
 	}
+	tr.Definition = proto.String(def + " " + stmt)
+	tr.FunctionDef = proto.String("")
+	fn := ""
+	if m := pgTrgFunc.FindStringSubmatch(strings.TrimSpace(stmt)); m != nil {
+		fn = m[1]
+		if i := strings.LastIndex(fn, "."); i >= 0 {
+			fn = fn[i+1:]
+		}
+		fn = strings.Trim(fn, `"`)
+	}
+	tr.Function = proto.String(fn)
 	return tr
 }
 

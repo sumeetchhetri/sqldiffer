@@ -32,8 +32,8 @@ func (db *PgIndex) GenerateUpd(in *pb2.Index, context interface{}) string {
 //GenerateDel -
 func (db *PgIndex) GenerateDel(in *pb2.Index, context interface{}) string {
 	var b bytes.Buffer
-	b.WriteString("\nDROP INDEX ")
-	b.WriteString(*in.Name)
+	b.WriteString("\nDROP INDEX IF EXISTS ")
+	b.WriteString(c.PgQuoteIdent(*in.Name))
 	b.WriteString(";\n")
 	return b.String()
 }
@@ -45,7 +45,15 @@ func (db *PgIndex) CountQuery(context interface{}) string {
 
 //Query -
 func (db *PgIndex) Query(context interface{}) string {
-	return `select tablename,indexname,indexdef,'','','' from pg_indexes where schemaname = ANY(current_schemas(false))`
+	return `SELECT t.relname, ic.relname, pg_get_indexdef(ix.indexrelid), '', '', ''
+		FROM pg_catalog.pg_index ix
+		JOIN pg_catalog.pg_class ic ON ic.oid = ix.indexrelid
+		JOIN pg_catalog.pg_class t ON t.oid = ix.indrelid
+		JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+		WHERE n.nspname = ANY (current_schemas(false)) AND t.relkind IN ('r', 'p', 'm')
+		  AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c
+		                  WHERE c.conindid = ix.indexrelid AND c.contype IN ('p', 'u', 'x'))
+		ORDER BY t.relname, ic.relname`
 }
 
 //FromResult -

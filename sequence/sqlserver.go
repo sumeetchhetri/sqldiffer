@@ -46,10 +46,8 @@ func (db *SqlsSequence) GenerateNew(seq *pb2.Sequence, context interface{}) stri
 
 //GenerateUpd -
 func (db *SqlsSequence) GenerateUpd(seq *pb2.Sequence, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString(db.GenerateDel(seq, context))
-	b.WriteString(db.GenerateNew(seq, context))
-	return b.String()
+	// Not drop+create: that resets the live value. ALTER SEQUENCE is not yet generated for this dialect.
+	return "\n-- REVIEW: sequence " + *seq.Name + " attributes (increment/min/max/cycle/cache) differ; alter manually\n"
 }
 
 //GenerateDel -

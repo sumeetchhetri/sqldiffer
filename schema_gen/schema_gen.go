@@ -36,7 +36,7 @@ var opts struct {
 	Host           string `short:"i" long:"host" description:"The database host" required:"true"`
 	Port           int32  `short:"p" long:"port" description:"The database port" required:"true"`
 	User           string `short:"u" long:"user" description:"The database user" required:"true"`
-	Password       string `short:"w" long:"password" description:"The database password" required:"true"`
+	Password       string `short:"w" long:"password" description:"The database password (or set SQLDIFFER_PASSWORD)" env:"SQLDIFFER_PASSWORD"`
 	SchemaName     string `short:"s" long:"sch-nam" description:"The database schema name"`
 	FileName       string `short:"f" long:"fil-nam" description:"The generated schema/diff file name"`
 	StoreProcFiles bool   `long:"gen-proc" description:"Generate stored procedure files"`
@@ -50,9 +50,13 @@ func main() {
 		if flagsErr, ok := err.(*flags.Error); ok && flagsErr.Type == flags.ErrHelp {
 			os.Exit(0)
 		} else {
-			fmt.Println("Failed to parse args: %!", err)
+			fmt.Fprintln(os.Stderr, "Failed to parse args:", err)
 			os.Exit(2)
 		}
+	}
+	if opts.Password == "" {
+		fmt.Fprintln(os.Stderr, "A password is required: pass -w/--password or set SQLDIFFER_PASSWORD")
+		os.Exit(2)
 	}
 
 	action := c.SchemaDiffAction{
@@ -189,8 +193,7 @@ func generateSchema(action *c.SchemaDiffAction) {
 
 	f, err := os.Create(*action.FileName)
 	if err != nil {
-		fmt.Println(err)
-		return
+		c.Fatal("Unable to create schema file", err)
 	}
 
 	//Change the type to oracle as goracle is only needed for sql
@@ -205,8 +208,12 @@ func generateSchema(action *c.SchemaDiffAction) {
 		c.Fatal("Marshalling error: ", err)
 	}
 
-	f.Write(data)
-	f.Close()
+	if _, err = f.Write(data); err != nil {
+		c.Fatal("Unable to write schema file", err)
+	}
+	if err = f.Close(); err != nil {
+		c.Fatal("Unable to write schema file", err)
+	}
 }
 
 func getConn(action *c.SchemaDiffAction) *sql.DB {
@@ -516,7 +523,7 @@ func objectifySequences(action *c.SchemaDiffAction, tdb *pb2.Db, ch chan int) {
 		cacheValQ := action.Sequence.ExQuery(cntxt)
 		if cacheValQ != "" {
 			qt1 := time.Now()
-			rows, err = db.Query(cacheValQ)
+			crows, err := db.Query(cacheValQ)
 			if err != nil {
 				c.Fatal("Error querying Sequence cache value", err)
 			}
@@ -524,10 +531,11 @@ func objectifySequences(action *c.SchemaDiffAction, tdb *pb2.Db, ch chan int) {
 
 			qtd += qt2.Sub(qt1).Nanoseconds()
 
-			for rows.Next() {
-				action.Sequence.UpdateSequence(rows, tvw)
+			for crows.Next() {
+				action.Sequence.UpdateSequence(crows, tvw)
 			}
-			err = rows.Err()
+			err = crows.Err()
+			crows.Close()
 			if err != nil {
 				c.Fatal("Error fetching Sequence cache value details from database", err)
 			}
@@ -780,7 +788,9 @@ func objectifyIndexes(tdb *pb2.Db, action *c.SchemaDiffAction, ch chan int) {
 		tvw := action.Index.FromResult(rows, cntxt1)
 		if tvw.Definition != nil && tdb.SchemaName != nil {
 			*tvw.Definition = strings.Replace(*tvw.Definition, "\""+*tdb.SchemaName+"\".", "", -1)
-			//*tvw.Definition = strings.Replace(*tvw.Definition, *tdb.SchemaName+".", "", -1)
+			// pg_get_indexdef always schema-qualifies the table ("ON public.t"); make it target-schema neutral
+			*tvw.Definition = strings.Replace(*tvw.Definition, " ON "+*tdb.SchemaName+".", " ON ", 1)
+			*tvw.Definition = strings.Replace(*tvw.Definition, " ON ONLY "+*tdb.SchemaName+".", " ON ONLY ", 1)
 		}
 		//fmt.Printf("Objectifying index %s\n", *tvw.Name)
 		_, ok := action.Indexes[*tvw.TableName]

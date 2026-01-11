@@ -21,7 +21,7 @@ func (db *PgSequence) GenerateNew(seq *pb2.Sequence, context interface{}) string
 	var b bytes.Buffer
 	//TODO
 	b.WriteString("\nCREATE SEQUENCE ")
-	b.WriteString(*seq.Name)
+	b.WriteString(c.PgQuoteIdent(*seq.Name))
 	if seq.Min != nil {
 		b.WriteString(" MINVALUE ")
 		b.WriteString(*seq.Min)
@@ -33,7 +33,7 @@ func (db *PgSequence) GenerateNew(seq *pb2.Sequence, context interface{}) string
 	if seq.Cycle != nil && *seq.Cycle == "Y" {
 		b.WriteString(" CYCLE")
 	} else {
-		b.WriteString(" NOCYCLE")
+		b.WriteString(" NO CYCLE")
 	}
 	if seq.Cache != nil {
 		b.WriteString(" CACHE ")
@@ -47,11 +47,33 @@ func (db *PgSequence) GenerateNew(seq *pb2.Sequence, context interface{}) string
 	return b.String()
 }
 
-//GenerateUpd -
+//GenerateUpd - ALTER in place (drop+create would reset the current value)
 func (db *PgSequence) GenerateUpd(seq *pb2.Sequence, context interface{}) string {
 	var b bytes.Buffer
-	b.WriteString(db.GenerateDel(seq, context))
-	b.WriteString(db.GenerateNew(seq, context))
+	b.WriteString("\nALTER SEQUENCE ")
+	b.WriteString(c.PgQuoteIdent(*seq.Name))
+	if seq.Inc != nil {
+		b.WriteString(" INCREMENT BY ")
+		b.WriteString(*seq.Inc)
+	}
+	if seq.Min != nil {
+		b.WriteString(" MINVALUE ")
+		b.WriteString(*seq.Min)
+	}
+	if seq.Max != nil {
+		b.WriteString(" MAXVALUE ")
+		b.WriteString(*seq.Max)
+	}
+	if seq.Cache != nil {
+		b.WriteString(" CACHE ")
+		b.WriteString(*seq.Cache)
+	}
+	if seq.Cycle != nil && *seq.Cycle == "Y" {
+		b.WriteString(" CYCLE")
+	} else {
+		b.WriteString(" NO CYCLE")
+	}
+	b.WriteString(";\n")
 	return b.String()
 }
 
@@ -59,7 +81,7 @@ func (db *PgSequence) GenerateUpd(seq *pb2.Sequence, context interface{}) string
 func (db *PgSequence) GenerateDel(seq *pb2.Sequence, context interface{}) string {
 	var b bytes.Buffer
 	b.WriteString("\nDROP SEQUENCE ")
-	b.WriteString(*seq.Name)
+	b.WriteString(c.PgQuoteIdent(*seq.Name))
 	b.WriteString(";\n")
 	return b.String()
 }
@@ -81,7 +103,8 @@ func (db *PgSequence) Query(context interface{}) string {
 			NULL, 
 			NULL, 
 			NULL 
-		FROM information_schema.sequences`
+		FROM information_schema.sequences
+		WHERE sequence_schema = ANY (current_schemas(false))`
 	}
 	return `SELECT sequence_name, 
 		start_value,
@@ -96,7 +119,8 @@ func (db *PgSequence) Query(context interface{}) string {
 		NULL, 
 		NULL 
 	FROM information_schema.sequences i
-	inner join pg_sequence p on i.sequence_name = p.seqrelid::regclass::text`
+	inner join pg_sequence p on p.seqrelid = (quote_ident(i.sequence_schema) || '.' || quote_ident(i.sequence_name))::regclass
+	WHERE i.sequence_schema = ANY (current_schemas(false))`
 }
 
 //FromResult -
@@ -109,7 +133,7 @@ func (db *PgSequence) ExQuery(context interface{}) string {
 	args := context.([]interface{})
 	dbvers, _ := strconv.Atoi(args[1].(string))
 	if dbvers < 100000 {
-		return "select cache_value from " + args[0].(string)
+		return "select cache_value from " + c.PgQuoteIdent(args[0].(string))
 	}
 	return ""
 }

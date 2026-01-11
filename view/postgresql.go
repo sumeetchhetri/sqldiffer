@@ -17,7 +17,7 @@ type PgView struct {
 func (db *PgView) GenerateNew(vw *pb2.View, context interface{}) string {
 	var b bytes.Buffer
 	b.WriteString("\nCREATE VIEW ")
-	b.WriteString(*vw.Name)
+	b.WriteString(c.PgQuoteIdent(*vw.Name))
 	b.WriteString(" AS ")
 	b.WriteString(*vw.Definition)
 	b.WriteString("\n")
@@ -36,14 +36,17 @@ func (db *PgView) GenerateUpd(vw *pb2.View, context interface{}) string {
 func (db *PgView) GenerateDel(vw *pb2.View, context interface{}) string {
 	var b bytes.Buffer
 	b.WriteString("\nDROP VIEW ")
-	b.WriteString(*vw.Name)
+	b.WriteString(c.PgQuoteIdent(*vw.Name))
 	b.WriteString(";\n")
 	return b.String()
 }
 
 //Query -
 func (db *PgView) Query(context interface{}) string {
-	return "select table_name,view_definition from INFORMATION_SCHEMA.views WHERE table_schema = ANY (current_schemas(false))"
+	return `SELECT c.relname, pg_get_viewdef(c.oid) FROM pg_catalog.pg_class c
+		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.relkind = 'v' AND n.nspname = ANY (current_schemas(false))
+		  AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e')`
 }
 
 //FromResult -

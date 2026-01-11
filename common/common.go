@@ -153,13 +153,38 @@ type SchemaDiffAction struct {
 
 // Fatal -
 func Fatal(msg string, err error) {
-	fmt.Println(msg, err)
+	fmt.Fprintln(os.Stderr, msg, err)
 	os.Exit(2)
 }
 
-// Fatal -
+// Warn -
 func Warn(msg string, err error) {
-	fmt.Println(msg, err)
+	fmt.Fprintln(os.Stderr, msg, err)
+}
+
+var pgPlainIdent = regexp.MustCompile(`^[a-z_][a-z0-9_$]*$`)
+
+// pgReserved - PostgreSQL reserved key words (must be quoted even when lowercase)
+var pgReserved = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`all analyse analyze and any array as asc asymmetric authorization binary both case cast
+		check collate collation column concurrently constraint create cross current_catalog current_date current_role
+		current_schema current_time current_timestamp current_user default deferrable desc distinct do else end except
+		false fetch for foreign freeze from full grant group having ilike in initially inner intersect into is isnull
+		join lateral leading left like limit localtime localtimestamp natural not notnull null offset on only or order
+		outer overlaps placing primary references returning right select session_user similar some symmetric
+		system_user table tablesample then to trailing true union unique user using variadic verbose when where window with`) {
+		pgReserved[w] = true
+	}
+}
+
+// PgQuoteIdent - quotes a PostgreSQL identifier unless it is a plain lowercase, non-reserved name
+func PgQuoteIdent(name string) string {
+	if pgPlainIdent.MatchString(name) && !pgReserved[name] {
+		return name
+	}
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
 // ColumnEq -
@@ -176,7 +201,7 @@ func ColumnEq(t1, t2 *pb2.Column) bool {
 		return false
 	}
 	if *t1.Name != *t2.Name || *t1.Type != *t2.Type || (t1.DefVal != nil && t2.DefVal != nil && *t1.DefVal != *t2.DefVal) ||
-		*t1.TableName != *t2.TableName {
+		*t1.TableName != *t2.TableName || t1.GetNotnull() != t2.GetNotnull() {
 		return false
 	}
 	return true
@@ -259,7 +284,9 @@ func SequenceEq(t1, t2 *pb2.Sequence) bool {
 	if t1.Name != nil && t2.Name == nil {
 		return false
 	}
-	if *t1.Name != *t2.Name {
+	// DefVal holds the start/current value, which legitimately differs between environments
+	if *t1.Name != *t2.Name || t1.GetInc() != t2.GetInc() || t1.GetMin() != t2.GetMin() ||
+		t1.GetMax() != t2.GetMax() || t1.GetCycle() != t2.GetCycle() || t1.GetCache() != t2.GetCache() {
 		return false
 	}
 	return true
@@ -671,10 +698,11 @@ func GetConstraintFromRow(rows *sql.Rows, context interface{}) *pb2.Table {
 		sp.Definition = proto.String("")
 	}
 
-	_, constraintExists := consColMap[*sp.Name]
+	consKey := *sp.TableName + "\x00" + *sp.Name
+	_, constraintExists := consColMap[consKey]
 
 	if col != "" {
-		exsp := consColMap[*sp.Name]
+		exsp := consColMap[consKey]
 		if constraintExists {
 			if !strings.Contains(col, ",") {
 				exsp.Columns = append(exsp.Columns, col)
@@ -694,7 +722,7 @@ func GetConstraintFromRow(rows *sql.Rows, context interface{}) *pb2.Table {
 					sp.Columns = append(sp.Columns, strings.TrimSpace(c))
 				}
 			}
-			consColMap[*sp.Name] = &sp
+			consColMap[consKey] = &sp
 		}
 	} else if dbType == "postgresql" {
 		r := regexp.MustCompile(`FOREIGN KEY \(([a-zA-Z_0-9]+)\) REFERENCES ([a-zA-Z_0-9]+)\(([a-zA-Z_0-9]+)\)(.*)`)
@@ -706,7 +734,7 @@ func GetConstraintFromRow(rows *sql.Rows, context interface{}) *pb2.Table {
 			sp.TargetColumnName = proto.String(res[i][3])
 			//fmt.Printf("%s %s %s %s\n", res[i][1], res[i][2], res[i][3], res[i][4])
 		}
-		consColMap[*sp.Name] = &sp
+		consColMap[consKey] = &sp
 	}
 
 	tbls := args[0].(map[string]*pb2.Table)

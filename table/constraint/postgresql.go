@@ -20,9 +20,9 @@ type PgConstraint struct {
 func (db *PgConstraint) GenerateNew(cn *pb2.Constraint, context interface{}) string {
 	var b bytes.Buffer
 	b.WriteString("\nALTER TABLE ")
-	b.WriteString(*cn.TableName)
+	b.WriteString(c.PgQuoteIdent(*cn.TableName))
 	b.WriteString(" ADD CONSTRAINT ")
-	b.WriteString(*cn.Name)
+	b.WriteString(c.PgQuoteIdent(*cn.Name))
 	b.WriteString(" ")
 	b.WriteString(*cn.Definition)
 	b.WriteString(";\n")
@@ -41,9 +41,9 @@ func (db *PgConstraint) GenerateUpd(cn *pb2.Constraint, context interface{}) str
 func (db *PgConstraint) GenerateDel(cn *pb2.Constraint, context interface{}) string {
 	var b bytes.Buffer
 	b.WriteString("\nALTER TABLE ")
-	b.WriteString(*cn.TableName)
-	b.WriteString(" DROP CONSTRAINT ")
-	b.WriteString(*cn.Name)
+	b.WriteString(c.PgQuoteIdent(*cn.TableName))
+	b.WriteString(" DROP CONSTRAINT IF EXISTS ")
+	b.WriteString(c.PgQuoteIdent(*cn.Name))
 	b.WriteString(";\n")
 	return b.String()
 }
@@ -56,13 +56,16 @@ func (db *PgConstraint) CountQuery(context interface{}) string {
 //Query -
 func (db *PgConstraint) Query(context interface{}) string {
 	args := context.([]interface{})
-	return fmt.Sprintf(`SELECT conrelid::regclass::varchar as relname, conname, pg_get_constraintdef(con.oid), 
-    	'','','',0,'','','' FROM pg_catalog.pg_constraint con
-	INNER JOIN pg_catalog.pg_class rel
-		ON rel.oid = con.conrelid
-	INNER JOIN pg_catalog.pg_namespace nsp
-		ON nsp.oid = connamespace
-    WHERE contype in ('f', 'p','c','u') and nsp.nspname = ANY (current_schemas(false)) limit %d offset %d`, args[1].(int), args[0].(int))
+	return fmt.Sprintf(`SELECT rel.relname, conname, pg_get_constraintdef(con.oid), '', con.contype::text,
+		COALESCE((SELECT string_agg(a.attname, ',' ORDER BY k.ord)
+			FROM unnest(con.conkey) WITH ORDINALITY k(attnum, ord)
+			JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum), ''),
+		0, '', '', ''
+	FROM pg_catalog.pg_constraint con
+	INNER JOIN pg_catalog.pg_class rel ON rel.oid = con.conrelid
+	INNER JOIN pg_catalog.pg_namespace nsp ON nsp.oid = connamespace
+	WHERE contype IN ('f','p','c','u','x') AND nsp.nspname = ANY (current_schemas(false))
+	ORDER BY rel.relname, conname limit %d offset %d`, args[1].(int), args[0].(int))
 }
 
 //FromResult -

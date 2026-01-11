@@ -7,8 +7,6 @@ import (
 	flags "github.com/jessevdk/go-flags"
 	"google.golang.org/protobuf/proto"
 
-	//"gopkg.in/src-d/go-git.v4"
-	"io/ioutil"
 	"os"
 	"regexp"
 	"sort"
@@ -47,7 +45,7 @@ func main() {
 		if flagsErr, ok := err.(*flags.Error); ok && flagsErr.Type == flags.ErrHelp {
 			os.Exit(0)
 		} else {
-			fmt.Println("Failed to parse args: %!", err)
+			fmt.Fprintln(os.Stderr, "Failed to parse args:", err)
 			os.Exit(2)
 		}
 	}
@@ -120,7 +118,7 @@ func generate(action *c.SchemaDiffAction) {
 		action.View = &vw.SqlsView{}
 	}
 
-	b, err := ioutil.ReadFile(*action.SourceSchemaFile)
+	b, err := os.ReadFile(*action.SourceSchemaFile)
 	if err != nil {
 		c.Fatal("Unable to read source schema file", err)
 	}
@@ -132,13 +130,16 @@ func generate(action *c.SchemaDiffAction) {
 	}
 
 	dbdst := pb2.Db{}
-	b, err = ioutil.ReadFile(*action.TargetSchemaFile)
+	b, err = os.ReadFile(*action.TargetSchemaFile)
 	if err == nil {
 		err = proto.Unmarshal(b, &dbdst)
 		if err != nil {
 			c.Fatal("Unable to un-marshal target schema file contents", err)
 		}
+	} else if !os.IsNotExist(err) {
+		c.Fatal("Unable to read target schema file", err)
 	} else {
+		fmt.Fprintf(os.Stderr, "WARNING: target schema file %s not found, diffing against an EMPTY database\n", *action.TargetSchemaFile)
 		if *action.TargetDatabaseType == "postgres" {
 			dbdst.SchemaName = proto.String("public")
 		}
@@ -162,11 +163,14 @@ func generateDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction, reve
 		mscb.WriteString(action.Db.Preface(dbdst))
 	}
 
+	// View drops go before table changes (a view can block ALTER/DROP on its tables), creates after
+	var vwCreates bytes.Buffer
+	generateViewDiff(dbsrc, dbdst, action, &tabb, &vwCreates)
 	generateTableDiff(dbsrc, dbdst, action, &tabb, &mscb)
+	tabb.Write(vwCreates.Bytes())
 	generateStoreProcedureDiff(dbsrc, dbdst, action, &spcb)
 	generateSequenceDiff(dbsrc, dbdst, action, &seqb)
 	generateTriggerDiff(dbsrc, dbdst, action, &trgb)
-	generateViewDiff(dbsrc, dbdst, action, &tabb)
 
 	if !reverseDiff {
 		if dbdst.Name == nil {
@@ -180,74 +184,37 @@ func generateDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction, reve
 		}
 	}
 
+	sfx := ""
+	if reverseDiff {
+		sfx = "_r"
+	}
 	if !action.SingleDiffFile {
-		if reverseDiff {
-			os.Remove(*action.DiffFileName + "_db_r.sql")
-			os.Remove(*action.DiffFileName + "_seq_r.sql")
-			os.Remove(*action.DiffFileName + "_tab_r.sql")
-			os.Remove(*action.DiffFileName + "_spc_r.sql")
-			os.Remove(*action.DiffFileName + "_trg_r.sql")
-			os.Remove(*action.DiffFileName + "_msc_r.sql")
-
-			if dbb.Len() > 0 {
-				ioutil.WriteFile(*action.DiffFileName+"_db_r.sql", dbb.Bytes(), 0644)
-			}
-			if seqb.Len() > 0 {
-				ioutil.WriteFile(*action.DiffFileName+"_seq_r.sql", seqb.Bytes(), 0644)
-			}
-			if tabb.Len() > 0 {
-				ioutil.WriteFile(*action.DiffFileName+"_tab_r.sql", tabb.Bytes(), 0644)
-			}
-			if spcb.Len() > 0 {
-				ioutil.WriteFile(*action.DiffFileName+"_spc_r.sql", spcb.Bytes(), 0644)
-			}
-			if trgb.Len() > 0 {
-				ioutil.WriteFile(*action.DiffFileName+"_trg_r.sql", trgb.Bytes(), 0644)
-			}
-			if mscb.Len() > 0 {
-				ioutil.WriteFile(*action.DiffFileName+"_msc_r.sql", mscb.Bytes(), 0644)
-			}
-		} else {
-			os.Remove(*action.DiffFileName + "_db.sql")
-			os.Remove(*action.DiffFileName + "_seq.sql")
-			os.Remove(*action.DiffFileName + "_tab.sql")
-			os.Remove(*action.DiffFileName + "_spc.sql")
-			os.Remove(*action.DiffFileName + "_trg.sql")
-			os.Remove(*action.DiffFileName + "_msc.sql")
-
-			if dbb.Len() > 0 {
-				ioutil.WriteFile(*action.DiffFileName+"_db.sql", dbb.Bytes(), 0644)
-			}
-			if seqb.Len() > 0 {
-				ioutil.WriteFile(*action.DiffFileName+"_seq.sql", seqb.Bytes(), 0644)
-			}
-			if tabb.Len() > 0 {
-				ioutil.WriteFile(*action.DiffFileName+"_tab.sql", tabb.Bytes(), 0644)
-			}
-			if spcb.Len() > 0 {
-				ioutil.WriteFile(*action.DiffFileName+"_spc.sql", spcb.Bytes(), 0644)
-			}
-			if trgb.Len() > 0 {
-				ioutil.WriteFile(*action.DiffFileName+"_trg.sql", trgb.Bytes(), 0644)
-			}
-			if mscb.Len() > 0 {
-				ioutil.WriteFile(*action.DiffFileName+"_msc.sql", mscb.Bytes(), 0644)
-			}
-		}
+		writeOut(*action.DiffFileName+"_db"+sfx+".sql", &dbb, false)
+		writeOut(*action.DiffFileName+"_seq"+sfx+".sql", &seqb, false)
+		writeOut(*action.DiffFileName+"_tab"+sfx+".sql", &tabb, false)
+		writeOut(*action.DiffFileName+"_spc"+sfx+".sql", &spcb, false)
+		writeOut(*action.DiffFileName+"_trg"+sfx+".sql", &trgb, false)
+		writeOut(*action.DiffFileName+"_msc"+sfx+".sql", &mscb, false)
 	} else {
-		dbb.WriteString(seqb.String())
-		dbb.WriteString(tabb.String())
-		dbb.WriteString(spcb.String())
-		dbb.WriteString(trgb.String())
-		dbb.WriteString(mscb.String())
+		dbb.Write(seqb.Bytes())
+		dbb.Write(tabb.Bytes())
+		dbb.Write(spcb.Bytes())
+		dbb.Write(trgb.Bytes())
+		dbb.Write(mscb.Bytes())
+		writeOut(*action.DiffFileName+sfx+".sql", &dbb, true)
+	}
+}
 
-		if reverseDiff {
-			os.Remove(*action.DiffFileName + "_r.sql")
-			ioutil.WriteFile(*action.DiffFileName+"_r.sql", dbb.Bytes(), 0644)
-		} else {
-			os.Remove(*action.DiffFileName + ".sql")
-			ioutil.WriteFile(*action.DiffFileName+".sql", dbb.Bytes(), 0644)
-		}
+// writeOut replaces name with buf's contents; an empty buf just removes any stale file unless always is set
+func writeOut(name string, buf *bytes.Buffer, always bool) {
+	if err := os.Remove(name); err != nil && !os.IsNotExist(err) {
+		c.Fatal("Unable to remove old diff file "+name, err)
+	}
+	if buf.Len() == 0 && !always {
+		return
+	}
+	if err := os.WriteFile(name, buf.Bytes(), 0644); err != nil {
+		c.Fatal("Unable to write diff file "+name, err)
 	}
 }
 
@@ -288,7 +255,7 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 					tabb.WriteString(action.Column.GenerateUpd(csrc, cdst))
 				}
 			}
-			for _, cdst := range tsrc.Columns {
+			for _, cdst := range tdst.Columns {
 				var csrc *pb2.Column
 				for _, tmp := range tsrc.Columns {
 					if *cdst.Name == *tmp.Name {
@@ -426,16 +393,14 @@ func generateSequenceDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffActi
 		for _, tmpb := range dbdst.Sequences {
 			if *ssrc.Name == *tmpb.Name {
 				sdst = tmpb
-				if c.SequenceEq(ssrc, sdst) {
-					break
-				}
+				break
 			}
 		}
 		if sdst == nil {
 			seqb.WriteString(action.Sequence.GenerateNew(ssrc, nil))
 		} else if !c.SequenceEq(ssrc, sdst) {
-			seqb.WriteString(action.Sequence.GenerateDel(sdst, nil))
-			seqb.WriteString(action.Sequence.GenerateNew(ssrc, nil))
+			// ALTER in place where the dialect supports it; drop+create would reset the counter
+			seqb.WriteString(action.Sequence.GenerateUpd(ssrc, sdst))
 		}
 	}
 	for _, tdst := range dbdst.Sequences {
@@ -499,56 +464,114 @@ func generateTriggerDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffActio
 	}
 }
 
-func generateViewDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction, tabb *bytes.Buffer) {
-	var delViews []*pb2.View
-	var addViews []*pb2.View
-	for _, vsrc := range dbsrc.Views {
-		var vdst *pb2.View
-		for _, tmpb := range dbdst.Views {
-			if *vsrc.Name == *tmpb.Name {
-				vdst = tmpb
-				break
+// viewDeps returns, for each view, the names of the other views its definition references
+func viewDeps(views []*pb2.View) map[string][]string {
+	deps := make(map[string][]string)
+	pats := make(map[string]*regexp.Regexp)
+	for _, v := range views {
+		pats[*v.Name] = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_$])"?` + regexp.QuoteMeta(*v.Name) + `"?([^A-Za-z0-9_$]|$)`)
+	}
+	for _, v := range views {
+		for _, o := range views {
+			if *o.Name != *v.Name && v.Definition != nil && pats[*o.Name].MatchString(*v.Definition) {
+				deps[*v.Name] = append(deps[*v.Name], *o.Name)
 			}
 		}
-		if vdst == nil {
-			addViews = append(addViews, vsrc)
+	}
+	return deps
+}
+
+// topoViews orders views so every view comes after the views it depends on
+func topoViews(views []*pb2.View, deps map[string][]string) []*pb2.View {
+	byName := make(map[string]*pb2.View)
+	for _, v := range views {
+		byName[*v.Name] = v
+	}
+	sort.Slice(views, func(i, j int) bool { return *views[i].Name < *views[j].Name })
+	state := make(map[string]int)
+	out := make([]*pb2.View, 0, len(views))
+	var visit func(n string)
+	visit = func(n string) {
+		if state[n] != 0 {
+			return // done, or a cycle (left in encounter order)
+		}
+		state[n] = 1
+		for _, d := range deps[n] {
+			if _, ok := byName[d]; ok {
+				visit(d)
+			}
+		}
+		state[n] = 2
+		out = append(out, byName[n])
+	}
+	for _, v := range views {
+		visit(*v.Name)
+	}
+	return out
+}
+
+func generateViewDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction, drops *bytes.Buffer, creates *bytes.Buffer) {
+	srcByName := make(map[string]*pb2.View)
+	for _, v := range dbsrc.Views {
+		srcByName[*v.Name] = v
+	}
+	dstByName := make(map[string]*pb2.View)
+	for _, v := range dbdst.Views {
+		dstByName[*v.Name] = v
+	}
+
+	delSet := make(map[string]bool)
+	addSet := make(map[string]bool)
+	for n, vsrc := range srcByName {
+		vdst, ok := dstByName[n]
+		if !ok {
+			addSet[n] = true
 		} else if !c.ViewEq(vsrc, vdst) {
-			delViews = append(delViews, vdst)
-			addViews = append(addViews, vsrc)
+			delSet[n] = true
+			addSet[n] = true
 		}
 	}
-	for _, vwc := range delViews {
-		for _, vw := range delViews {
-			vwpt := regexp.MustCompile("[\t ,]+" + *vw.Name + "[\t ,]+(?i)")
-			if vwpt.MatchString(*vwc.Definition) {
-				*vw.Weight = *vw.Weight + 1
+	for n := range dstByName {
+		if _, ok := srcByName[n]; !ok {
+			delSet[n] = true
+		}
+	}
+
+	// A target view that depends on a dropped view must be dropped too, and recreated if it survives
+	dstDeps := viewDeps(dbdst.Views)
+	for changed := true; changed; {
+		changed = false
+		for n := range dstByName {
+			if delSet[n] {
+				continue
+			}
+			for _, d := range dstDeps[n] {
+				if delSet[d] {
+					delSet[n] = true
+					if _, ok := srcByName[n]; ok {
+						addSet[n] = true
+					}
+					changed = true
+					break
+				}
 			}
 		}
 	}
-	sort.Slice(delViews, func(i, j int) bool {
-		return *delViews[i].Weight > *delViews[j].Weight
-	})
-	for l, r := 0, len(delViews)-1; l < r; l, r = l+1, r-1 {
-		delViews[l], delViews[r] = delViews[r], delViews[l]
+
+	var delViews, addViews []*pb2.View
+	for n := range delSet {
+		delViews = append(delViews, dstByName[n])
 	}
-	for _, vwc := range addViews {
-		for _, vw := range addViews {
-			vwpt := regexp.MustCompile("[\t ,]+" + *vw.Name + "[\t ,]+(?i)")
-			if vwpt.MatchString(*vwc.Definition) {
-				*vw.Weight = *vw.Weight + 1
-			}
-		}
+	for n := range addSet {
+		addViews = append(addViews, srcByName[n])
 	}
-	sort.Slice(addViews, func(i, j int) bool {
-		return *addViews[i].Weight > *addViews[j].Weight
-	})
-	for l, r := 0, len(addViews)-1; l < r; l, r = l+1, r-1 {
-		addViews[l], addViews[r] = addViews[r], addViews[l]
+
+	// Drop dependents first (reverse topological order), create dependencies first
+	delViews = topoViews(delViews, dstDeps)
+	for i := len(delViews) - 1; i >= 0; i-- {
+		drops.WriteString(action.View.GenerateDel(delViews[i], nil))
 	}
-	for _, vwc := range delViews {
-		tabb.WriteString(action.View.GenerateDel(vwc, nil))
-	}
-	for _, vwc := range addViews {
-		tabb.WriteString(action.View.GenerateNew(vwc, nil))
+	for _, v := range topoViews(addViews, viewDeps(dbsrc.Views)) {
+		creates.WriteString(action.View.GenerateNew(v, nil))
 	}
 }
