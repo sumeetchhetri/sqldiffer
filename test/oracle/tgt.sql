@@ -1,0 +1,5 @@
+CREATE SEQUENCE s1 INCREMENT BY 1;
+CREATE TABLE parent(id NUMBER(10) PRIMARY KEY, name VARCHAR2(50), amount NUMBER(10,2), status VARCHAR2(10), old_col VARCHAR2(10));
+CREATE TABLE child(id NUMBER PRIMARY KEY, parent_id NUMBER(10), qty NUMBER);
+CREATE INDEX child_qty_old ON child(qty);
+CREATE TABLE old_table(x NUMBER);

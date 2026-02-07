@@ -61,8 +61,7 @@ func (db *PgStoredProcedure) Query(context interface{}) string {
 				and p.proname not like 'st_%' 
 				and p.proname not like '_st_%' 
 				and p.proname not like 'postgis_%' 
-				and not p.proisagg and not p.proiswindow
-				and pg_catalog.pg_get_function_result(p.oid) <> 'trigger';`
+				and not p.proisagg and not p.proiswindow;`
 	} else {
 		return `SELECT DISTINCT quote_ident(p.proname) as function, pg_get_functiondef(p.oid),
 				'CREATE OR REPLACE FUNCTION ' || p.proname  || '(' || pg_catalog.pg_get_function_arguments(p.oid) || ');\',
@@ -77,8 +76,7 @@ func (db *PgStoredProcedure) Query(context interface{}) string {
 				and p.proname not like 'uuid_%' 
 				and p.proname not like 'pg%' 
 				AND d.objid IS NULL
-				AND p.prokind = 'f'
-				and pg_catalog.pg_get_function_result(p.oid) <> 'trigger';`
+				AND p.prokind = 'f';`
 	}
 }
 

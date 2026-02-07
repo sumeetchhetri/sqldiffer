@@ -19,12 +19,8 @@ type PgTrigger struct {
 
 //GenerateNew -
 func (db *PgTrigger) GenerateNew(tr *pb2.Trigger, context interface{}) string {
+	// the trigger function is diffed as an ordinary function (spc), which is emitted before triggers
 	var b bytes.Buffer
-	if tr.FunctionDef != nil && strings.TrimSpace(*tr.FunctionDef) != "" {
-		b.WriteString("\n")
-		b.WriteString(*tr.FunctionDef)
-		b.WriteString(";")
-	}
 	b.WriteString("\nCREATE TRIGGER ")
 	b.WriteString(c.PgQuoteIdent(*tr.Name))
 	b.WriteString(" ")

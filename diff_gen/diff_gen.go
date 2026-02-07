@@ -164,13 +164,14 @@ func generateDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction, reve
 	}
 
 	// View drops go before table changes (a view can block ALTER/DROP on its tables), creates after
-	var vwCreates bytes.Buffer
+	var vwCreates, trgDel bytes.Buffer
+	generateTriggerDiff(dbsrc, dbdst, action, &trgDel, &trgb)
+	tabb.Write(trgDel.Bytes())
 	generateViewDiff(dbsrc, dbdst, action, &tabb, &vwCreates)
 	generateTableDiff(dbsrc, dbdst, action, &tabb, &mscb)
 	tabb.Write(vwCreates.Bytes())
 	generateStoreProcedureDiff(dbsrc, dbdst, action, &spcb)
 	generateSequenceDiff(dbsrc, dbdst, action, &seqb)
-	generateTriggerDiff(dbsrc, dbdst, action, &trgb)
 
 	if !reverseDiff {
 		if dbdst.Name == nil {
@@ -417,7 +418,8 @@ func generateSequenceDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffActi
 	}
 }
 
-func generateTriggerDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction, trgb *bytes.Buffer) {
+// trigger drops go to trgDel, which is emitted before functions are dropped or replaced
+func generateTriggerDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction, trgDel *bytes.Buffer, trgb *bytes.Buffer) {
 	for _, tsrc := range dbsrc.Tables {
 		var tdst *pb2.Table
 		for _, tmpb := range dbdst.Tables {
@@ -444,7 +446,7 @@ func generateTriggerDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffActio
 				if cdst == nil {
 					trgb.WriteString(action.Trigger.GenerateNew(csrc, nil))
 				} else if !c.TriggerEq(csrc, cdst) {
-					trgb.WriteString(action.Trigger.GenerateDel(cdst, nil))
+					trgDel.WriteString(action.Trigger.GenerateDel(cdst, nil))
 					trgb.WriteString(action.Trigger.GenerateNew(csrc, nil))
 				}
 			}
@@ -457,7 +459,7 @@ func generateTriggerDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffActio
 					}
 				}
 				if csrc == nil {
-					trgb.WriteString(action.Trigger.GenerateDel(cdst, nil))
+					trgDel.WriteString(action.Trigger.GenerateDel(cdst, nil))
 				}
 			}
 		}
