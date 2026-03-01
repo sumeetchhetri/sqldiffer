@@ -8,7 +8,7 @@ import (
 	c "github.com/sumeetchhetri/sqldiffer/common"
 	"strings"
 	//"fmt"
-	proto "github.com/golang/protobuf/proto"
+	"google.golang.org/protobuf/proto"
 	pb2 "github.com/sumeetchhetri/sqldiffer/protos"
 )
 

@@ -139,15 +139,36 @@ func generate(action *c.SchemaDiffAction) {
 	} else if !os.IsNotExist(err) {
 		c.Fatal("Unable to read target schema file", err)
 	} else {
+		dbdst.Name = proto.String(dbsrc.GetName())
+		dbdst.Type = dbsrc.Type
+		dbdst.FormatVersion = dbsrc.FormatVersion
 		fmt.Fprintf(os.Stderr, "WARNING: target schema file %s not found, diffing against an EMPTY database\n", *action.TargetSchemaFile)
 		if *action.TargetDatabaseType == "postgres" {
 			dbdst.SchemaName = proto.String("public")
 		}
 	}
 
+	checkSchemaFiles(&dbsrc, &dbdst, action)
+
 	generateDiff(&dbsrc, &dbdst, action, false)
 	if action.ReverseDiffNeeded {
 		generateDiff(&dbdst, &dbsrc, action, true)
+	}
+}
+
+// checkSchemaFiles refuses to diff files from different databases types or extractor versions
+func checkSchemaFiles(dbsrc, dbdst *pb2.Db, action *c.SchemaDiffAction) {
+	want, ok := c.DbTypeFromFlag(*action.TargetDatabaseType)
+	if !ok {
+		c.Fatal("Unknown target database type "+*action.TargetDatabaseType, nil)
+	}
+	if dbsrc.GetType() != want || dbdst.GetType() != want {
+		c.Fatal(fmt.Sprintf("Schema file types (source %s, target %s) do not match -t %s",
+			dbsrc.GetType(), dbdst.GetType(), *action.TargetDatabaseType), nil)
+	}
+	if dbsrc.GetFormatVersion() != c.FormatVersion || dbdst.GetFormatVersion() != c.FormatVersion {
+		c.Fatal(fmt.Sprintf("Schema files were produced by a different sqldiffer version (source v%d, target v%d, this binary v%d); regenerate both with this version's schema_gen",
+			dbsrc.GetFormatVersion(), dbdst.GetFormatVersion(), c.FormatVersion), nil)
 	}
 }
 

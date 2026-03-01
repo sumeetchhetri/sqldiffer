@@ -14,7 +14,6 @@ import (
 	flags "github.com/jessevdk/go-flags"
 	_ "github.com/lib/pq"
 
-	_ "github.com/godror/godror"
 	c "github.com/sumeetchhetri/sqldiffer/common"
 	db "github.com/sumeetchhetri/sqldiffer/db"
 	pb2 "github.com/sumeetchhetri/sqldiffer/protos"
@@ -91,6 +90,7 @@ func generateSchema(action *c.SchemaDiffAction) {
 
 	tdb := pb2.Db{}
 	tdb.Name = proto.String(*action.DatabaseName)
+	tdb.FormatVersion = proto.Int32(c.FormatVersion)
 
 	if *action.DatabaseType == "postgres" {
 		if action.SchemaName == nil || *action.SchemaName == "" {
@@ -111,6 +111,9 @@ func generateSchema(action *c.SchemaDiffAction) {
 		ps := pb2.Db_POSTGRESQL
 		tdb.Type = &ps
 	} else if *action.DatabaseType == "oracle" {
+		if !oracleSupported {
+			c.Fatal("This binary was built without Oracle support (-tags nooracle)", nil)
+		}
 		tdb.SchemaName = action.User
 		*action.DatabaseType = "godror"
 		action.Db = &db.OrclDb{}

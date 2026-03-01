@@ -151,9 +151,31 @@ type SchemaDiffAction struct {
 	Constraints               map[string]*pb2.Constraint
 }
 
+// FormatVersion - version of the schema file layout/extraction; bump whenever extraction output changes
+const FormatVersion = 2
+
+// DbTypeFromFlag - maps a -t flag value to the schema file database type
+func DbTypeFromFlag(t string) (pb2.Db_DbType, bool) {
+	switch t {
+	case "postgres":
+		return pb2.Db_POSTGRESQL, true
+	case "oracle":
+		return pb2.Db_ORACLE, true
+	case "mysql":
+		return pb2.Db_MYSQL, true
+	case "sqlserver":
+		return pb2.Db_SQLSERVER, true
+	}
+	return 0, false
+}
+
 // Fatal -
 func Fatal(msg string, err error) {
-	fmt.Fprintln(os.Stderr, msg, err)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, msg, err)
+	} else {
+		fmt.Fprintln(os.Stderr, msg)
+	}
 	os.Exit(2)
 }
 

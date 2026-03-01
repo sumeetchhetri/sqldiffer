@@ -8,7 +8,6 @@ require (
 	github.com/denisenkom/go-mssqldb v0.12.2
 	github.com/go-sql-driver/mysql v1.6.0
 	github.com/godror/godror v0.44.1
-	github.com/golang/protobuf v1.5.2
 	github.com/jessevdk/go-flags v1.6.1
 	github.com/lib/pq v1.10.7
 	google.golang.org/protobuf v1.34.1

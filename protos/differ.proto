@@ -1,5 +1,5 @@
 syntax = "proto2";
-option go_package = "/";
+option go_package = "github.com/sumeetchhetri/sqldiffer/protos;protos";
 
 message Db
 {
@@ -19,6 +19,8 @@ message Db
 	}
     required DbType type = 8;
     optional string version = 9;
+    // bumped whenever extraction output changes; diff_gen refuses to mix versions
+    optional int32 formatVersion = 10;
 }
 
 message Table

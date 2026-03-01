@@ -93,16 +93,28 @@ diff_gen -f /path/to/file/schema_fs.json -d /path/to/file/schema_ts.json -m db2 
 Development/Build Commands
 ==========================
 
-**Generating protobuf files**
-```
-cd protos && protoc --go_out=. *.proto && cd ..
-```
-
 **Creating executable**
 ```
 go install ./...
 OR
 make all
+```
+
+**Without Oracle support** (no cgo or Oracle client needed)
+```
+go install -tags nooracle ./...
+OR
+make all_wo_orcl
+```
+
+**Regenerating protobuf files** (only after editing protos/differ.proto)
+```
+make deps
+```
+
+**Running the convergence tests**
+```
+eval "$(test/env/up.sh postgres)" && BIN=./bin test/e2e.sh postgres
 ```
 
 **Cross compiling and building for windows x64**
