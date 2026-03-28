@@ -2,3 +2,8 @@ CREATE TABLE parent(id int AUTO_INCREMENT PRIMARY KEY, name varchar(50), amount 
 CREATE TABLE child(id int PRIMARY KEY, parent_id int, qty int);
 CREATE INDEX child_qty_old ON child(qty);
 CREATE TABLE old_table(x int);
+CREATE TABLE same_but_extra(id int PRIMARY KEY, a int, extra int);
+CREATE TABLE line(a int, b int, PRIMARY KEY (a, b));
+CREATE TABLE line_ref(id int PRIMARY KEY, a int, b int);
+CREATE TABLE fk_auto(id int PRIMARY KEY, pid int);
+CREATE INDEX only_in_tgt ON fk_auto(pid);

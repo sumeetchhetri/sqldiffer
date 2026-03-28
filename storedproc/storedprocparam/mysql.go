@@ -8,19 +8,20 @@ import (
 	//pb2 "github.com/sumeetchhetri/sqldiffer/protos"
 )
 
-//MysqlStoredProcedureParam -
+// MysqlStoredProcedureParam -
 type MysqlStoredProcedureParam struct {
 }
 
-//Query -
+// Query -
 func (db MysqlStoredProcedureParam) Query(context interface{}) string {
 	args := context.([]interface{})
-	return fmt.Sprintf(`SELECT ORDINAL_POSITION,PARAMETER_NAME,DTD_IDENTIFIER,0,0,PARAMETER_MODE,SPECIFIC_NAME,0,'MY' 
-	FROM information_schema.parameters WHERE specific_schema = '%s'
-	limit %d offset %d`, args[2].(string), args[1].(int), args[0].(int))
+	return fmt.Sprintf(`SELECT ORDINAL_POSITION,PARAMETER_NAME,DTD_IDENTIFIER,0,0,PARAMETER_MODE,SPECIFIC_NAME,0,'MY'
+	FROM information_schema.parameters WHERE specific_schema = DATABASE() AND ORDINAL_POSITION > 0
+	ORDER BY SPECIFIC_NAME, ORDINAL_POSITION
+	limit %d offset %d`, args[1].(int), args[0].(int))
 }
 
-//FromResult -
+// FromResult -
 func (db MysqlStoredProcedureParam) FromResult(rows *sql.Rows, context interface{}) interface{} {
 	return c.GetProcedureParamsFromRow(rows, context)
 }

@@ -1,15 +1,11 @@
 package column
 
 import (
-	"bytes"
-	sql "database/sql"
+	"database/sql"
 	"fmt"
-	"regexp"
 	"strings"
 
 	c "github.com/sumeetchhetri/sqldiffer/common"
-
-	//proto "github.com/golang/protobuf/proto"
 	pb2 "github.com/sumeetchhetri/sqldiffer/protos"
 )
 
@@ -17,140 +13,64 @@ import (
 type MysqlColumn struct {
 }
 
-// GenerateNew -
-func (db *MysqlColumn) GenerateNew(co *pb2.Column, context interface{}) string {
+func myColumnDef(co *pb2.Column) string {
 	var b strings.Builder
-	b.WriteString("\nALTER TABLE ")
-	b.WriteString(*co.TableName)
-	b.WriteString(" ADD COLUMN ")
-	rgxp := regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*`)
-	if rgxp.MatchString(*co.Name) {
-		b.WriteString(*co.Name)
-	} else {
-		b.WriteString("\"")
-		b.WriteString(*co.Name)
-		b.WriteString("\"")
-	}
+	b.WriteString(c.MyQuoteIdent(*co.Name))
 	b.WriteString(" ")
 	b.WriteString(*co.Type)
-	if *co.Notnull {
-		b.WriteString(" NOT NULL ")
+	if co.GetNotnull() {
+		b.WriteString(" NOT NULL")
+	} else {
+		b.WriteString(" NULL")
 	}
-	if co.DefVal != nil {
+	if strings.TrimSpace(co.GetDefVal()) != "" {
 		b.WriteString(" DEFAULT ")
-		b.WriteString(*co.DefVal)
+		b.WriteString(co.GetDefVal())
 	}
-	b.WriteString(";\n")
 	return b.String()
 }
 
-// GenerateUpd -
+// GenerateNew -
+func (db *MysqlColumn) GenerateNew(co *pb2.Column, context interface{}) string {
+	return "\nALTER TABLE " + c.MyQuoteIdent(*co.TableName) + " ADD COLUMN " + myColumnDef(co) + ";\n"
+}
+
+// GenerateUpd - MODIFY COLUMN restates the whole definition (type, nullability, default)
 func (db *MysqlColumn) GenerateUpd(co *pb2.Column, context interface{}) string {
-	var b strings.Builder
-	dstcol := context.(*pb2.Column)
-	rgxp := regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*`)
-	if dstcol != nil && *dstcol.Type != *co.Type {
-		b.WriteString("\nALTER TABLE ")
-		b.WriteString(*co.TableName)
-		b.WriteString(" ALTER COLUMN ")
-		if rgxp.MatchString(*co.Name) {
-			b.WriteString(*co.Name)
-		} else {
-			b.WriteString("\"")
-			b.WriteString(*co.Name)
-			b.WriteString("\"")
-		}
-		b.WriteString(" TYPE ")
-		b.WriteString(*co.Type)
-		b.WriteString(" USING ")
-		b.WriteString(*co.Name)
-		t := *co.Type
-		if strings.Contains(t, "(") {
-			t = t[0:strings.Index(t, "(")]
-		}
-		b.WriteString("::")
-		b.WriteString(t)
-		b.WriteString(";\n")
-	} else if dstcol != nil && ((co.DefVal != nil && dstcol.DefVal != nil && *co.DefVal != *dstcol.DefVal) ||
-		(dstcol.DefVal != nil && co.DefVal == nil)) {
-		b.WriteString("\nALTER TABLE ")
-		b.WriteString(*co.TableName)
-		b.WriteString(" ALTER COLUMN ")
-		if rgxp.MatchString(*co.Name) {
-			b.WriteString(*co.Name)
-		} else {
-			b.WriteString("\"")
-			b.WriteString(*co.Name)
-			b.WriteString("\"")
-		}
-		b.WriteString(" SET DEFAULT ")
-		b.WriteString(*co.DefVal)
-		b.WriteString(";\n")
-	} else if dstcol != nil && dstcol.DefVal == nil {
-		b.WriteString("\nALTER TABLE ")
-		b.WriteString(*co.TableName)
-		b.WriteString(" ALTER COLUMN ")
-		if rgxp.MatchString(*co.Name) {
-			b.WriteString(*co.Name)
-		} else {
-			b.WriteString("\"")
-			b.WriteString(*co.Name)
-			b.WriteString("\"")
-		}
-		b.WriteString(" DROP DEFAULT ")
-		//b.WriteString(*co.DefVal)
-		b.WriteString(";\n")
-	}
-	return b.String()
+	return "\nALTER TABLE " + c.MyQuoteIdent(*co.TableName) + " MODIFY COLUMN " + myColumnDef(co) + ";\n"
 }
 
 // GenerateDel -
 func (db *MysqlColumn) GenerateDel(co *pb2.Column, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString("\nALTER TABLE ")
-	b.WriteString(*co.TableName)
-	b.WriteString(" DROP COLUMN ")
-	rgxp := regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*`)
-	if rgxp.MatchString(*co.Name) {
-		b.WriteString(*co.Name)
-	} else {
-		b.WriteString("\"")
-		b.WriteString(*co.Name)
-		b.WriteString("\"")
-	}
-	b.WriteString(";\n")
-	return b.String()
+	return "\nALTER TABLE " + c.MyQuoteIdent(*co.TableName) + " DROP COLUMN " + c.MyQuoteIdent(*co.Name) + ";\n"
 }
 
-// Query -
+// Query - exact type from COLUMN_TYPE; defaults normalised to SQL literals
+// (MariaDB already returns literals/expressions, MySQL 8 returns raw values)
 func (db *MysqlColumn) Query(context interface{}) string {
 	args := context.([]interface{})
 	return fmt.Sprintf(`
-		SELECT ordinal_position AS position, 
-			column_name, 
-			CASE 
-				WHEN is_nullable = 'YES' THEN 'Y' 
-				ELSE 'N' 
-			END              AS nullable, 
-			data_type, 
-			CASE 
-				WHEN character_maximum_length IS NOT NULL THEN character_maximum_length 
-				WHEN datetime_precision IS NOT NULL THEN datetime_precision 
-				ELSE numeric_precision 
-			end              AS data_length, 
-			NULL, 
-			CASE 
-				WHEN character_maximum_length IS NULL THEN NULL 
-				ELSE numeric_scale 
-			end              AS data_scale, 
-			column_default   AS default_value, 
-			col.table_name, 0 
-		FROM information_schema.columns col INNER JOIN information_schema.tables AS tab 
-			ON col.table_schema = tab.table_schema 
-			AND col.table_name = tab.table_name 
-		WHERE  tab.table_type = 'BASE TABLE' 
-			AND tab.table_schema = '%s'
-		limit %d offset %d`, args[2].(string), args[1].(int), args[0].(int))
+		SELECT col.ordinal_position, col.column_name,
+			CASE WHEN col.is_nullable = 'YES' THEN 'Y' ELSE 'N' END,
+			CONCAT(col.column_type,
+				IF(col.extra LIKE '%%auto_increment%%', ' AUTO_INCREMENT', ''),
+				IF(col.extra LIKE '%%on update%%', CONCAT(' ON UPDATE ', TRIM(SUBSTRING(col.extra, LOCATE('on update', col.extra) + 9))), '')),
+			NULL, NULL, NULL,
+			CASE
+				WHEN col.column_default IS NULL OR col.column_default = 'NULL' THEN NULL
+				WHEN VERSION() LIKE '%%MariaDB%%' THEN col.column_default
+				WHEN col.column_default LIKE 'CURRENT_TIMESTAMP%%' THEN col.column_default
+				WHEN col.extra LIKE '%%DEFAULT_GENERATED%%' THEN CONCAT('(', col.column_default, ')')
+				WHEN col.data_type IN ('tinyint','smallint','mediumint','int','bigint','decimal','float','double','bit','year') THEN col.column_default
+				ELSE QUOTE(col.column_default)
+			END,
+			col.table_name, 0
+		FROM information_schema.columns col
+		INNER JOIN information_schema.tables tab
+			ON col.table_schema = tab.table_schema AND col.table_name = tab.table_name
+		WHERE tab.table_type = 'BASE TABLE' AND tab.table_schema = DATABASE()
+		ORDER BY col.table_name, col.ordinal_position
+		LIMIT %d OFFSET %d`, args[1].(int), args[0].(int))
 }
 
 // FromResult -

@@ -240,7 +240,33 @@ func writeOut(name string, buf *bytes.Buffer, always bool) {
 	}
 }
 
+// isFK - constraint type codes differ per dialect (pg 'f', oracle 'R', mysql 'FOREIGN KEY', sqlserver 'F')
+func isFK(cn *pb2.Constraint) bool {
+	switch cn.GetType() {
+	case "f", "R", "F", "FOREIGN KEY":
+		return true
+	}
+	return false
+}
+
+// generateTableDiff writes constraint/index drops (FKs first) then table changes to tabb, and
+// index creates then constraint creates (FKs last, after every key they may reference) to mscb
 func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction, tabb *bytes.Buffer, mscb *bytes.Buffer) {
+	var fkDrop, conDrop, idxDrop, tbl, idxNew, conNew, fkNew bytes.Buffer
+	dropCon := func(cn *pb2.Constraint) {
+		if isFK(cn) {
+			fkDrop.WriteString(action.Constraint.GenerateDel(cn, nil))
+		} else {
+			conDrop.WriteString(action.Constraint.GenerateDel(cn, nil))
+		}
+	}
+	newCon := func(cn *pb2.Constraint, context interface{}) {
+		if isFK(cn) {
+			fkNew.WriteString(action.Constraint.GenerateNew(cn, context))
+		} else {
+			conNew.WriteString(action.Constraint.GenerateNew(cn, context))
+		}
+	}
 	for _, tsrc := range dbsrc.Tables {
 		var tdst *pb2.Table
 		for _, tmpb := range dbdst.Tables {
@@ -251,15 +277,16 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 		}
 		donem := make(map[string]bool)
 		if tdst == nil {
-			tabb.WriteString(action.Table.GenerateNew(tsrc, nil))
+			tbl.WriteString(action.Table.GenerateNew(tsrc, nil))
 			for _, csrc := range tsrc.Indexes {
-				mscb.WriteString(action.Index.GenerateNew(csrc, nil))
+				idxNew.WriteString(action.Index.GenerateNew(csrc, nil))
 			}
 			for _, csrc := range tsrc.Constraints {
 				_, ok := donem[*csrc.Name+*csrc.Definition]
 				if !ok {
 					donem[*csrc.Name+*csrc.Definition] = true
-					mscb.WriteString(action.Constraint.GenerateNew(csrc, nil))
+					// the table itself is the context: dialects that create keys inline in CREATE TABLE skip them
+					newCon(csrc, tsrc)
 				}
 			}
 		} else if !c.TableEq(tsrc, tdst) {
@@ -272,9 +299,9 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 					}
 				}
 				if cdst == nil {
-					tabb.WriteString(action.Column.GenerateNew(csrc, nil))
+					tbl.WriteString(action.Column.GenerateNew(csrc, nil))
 				} else if !c.ColumnEq(csrc, cdst) {
-					tabb.WriteString(action.Column.GenerateUpd(csrc, cdst))
+					tbl.WriteString(action.Column.GenerateUpd(csrc, cdst))
 				}
 			}
 			for _, cdst := range tdst.Columns {
@@ -286,7 +313,7 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 					}
 				}
 				if csrc == nil {
-					tabb.WriteString(action.Column.GenerateDel(cdst, nil))
+					tbl.WriteString(action.Column.GenerateDel(cdst, nil))
 				}
 			}
 
@@ -302,14 +329,14 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 					_, ok := donem[*csrc.Name+*csrc.Definition]
 					if !ok {
 						donem[*csrc.Name+*csrc.Definition] = true
-						mscb.WriteString(action.Constraint.GenerateNew(csrc, nil))
+						newCon(csrc, nil)
 					}
 				} else if !c.ConstraintEq(csrc, cdst) {
 					_, ok := donem[*csrc.Name+*csrc.Definition]
 					if !ok {
 						donem[*csrc.Name+*csrc.Definition] = true
-						mscb.WriteString(action.Constraint.GenerateDel(cdst, nil))
-						mscb.WriteString(action.Constraint.GenerateNew(csrc, nil))
+						dropCon(cdst)
+						newCon(csrc, nil)
 					}
 				}
 			}
@@ -322,7 +349,7 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 					}
 				}
 				if csrc == nil {
-					mscb.WriteString(action.Constraint.GenerateDel(cdst, nil))
+					dropCon(cdst)
 				}
 			}
 
@@ -335,10 +362,10 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 					}
 				}
 				if cdst == nil {
-					mscb.WriteString(action.Index.GenerateNew(csrc, nil))
+					idxNew.WriteString(action.Index.GenerateNew(csrc, nil))
 				} else if !c.IndexEq(csrc, cdst) {
-					mscb.WriteString(action.Index.GenerateDel(cdst, nil))
-					mscb.WriteString(action.Index.GenerateNew(csrc, nil))
+					idxDrop.WriteString(action.Index.GenerateDel(cdst, nil))
+					idxNew.WriteString(action.Index.GenerateNew(csrc, nil))
 				}
 			}
 			for _, cdst := range tdst.Indexes {
@@ -350,7 +377,7 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 					}
 				}
 				if csrc == nil {
-					mscb.WriteString(action.Index.GenerateDel(cdst, nil))
+					idxDrop.WriteString(action.Index.GenerateDel(cdst, nil))
 				}
 			}
 		}
@@ -364,8 +391,15 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 			}
 		}
 		if tsrc == nil {
-			tabb.WriteString(action.Table.GenerateDel(tdst, nil))
+			// FKs from surviving tables into a dropped table must go before the DROP TABLE
+			tbl.WriteString(action.Table.GenerateDel(tdst, nil))
 		}
+	}
+	for _, buf := range []*bytes.Buffer{&fkDrop, &conDrop, &idxDrop, &tbl} {
+		tabb.Write(buf.Bytes())
+	}
+	for _, buf := range []*bytes.Buffer{&idxNew, &conNew, &fkNew} {
+		mscb.Write(buf.Bytes())
 	}
 }
 

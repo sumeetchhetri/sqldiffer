@@ -1,78 +1,65 @@
 package storedproc
 
 import (
-	"bytes"
-	sql "database/sql"
-	"fmt"
+	"database/sql"
+
 	c "github.com/sumeetchhetri/sqldiffer/common"
-	"strings"
-	//proto "github.com/golang/protobuf/proto"
 	pb2 "github.com/sumeetchhetri/sqldiffer/protos"
 )
 
-//MysqlStoredProcedure -
+// MysqlStoredProcedure - Definition holds the full CREATE FUNCTION/PROCEDURE, DropDeclaration the matching DROP
 type MysqlStoredProcedure struct {
 	SchemaName string
 }
 
-//GenerateNew -
+// GenerateNew -
 func (db *MysqlStoredProcedure) GenerateNew(sp *pb2.StoredProcedure, context interface{}) string {
-	var b strings.Builder
-	b.WriteString("\nDELIMITER $$\nCREATE PROCEDURE ")
-	b.WriteString(*sp.Name)
-	b.WriteString(" (")
-	ps := ""
-	for _, p := range sp.Params {
-		ps += *p.Mode
-		ps += " "
-		ps += *p.Name
-		ps += " "
-		ps += *p.Type
-		ps += ","
-	}
-	ps = strings.TrimSuffix(ps, ",")
-	b.WriteString(ps)
-	b.WriteString(")\n")
-	b.WriteString(*sp.Definition)
-	b.WriteString("\nEND $$\nDELIMETER ;\n")
-	return b.String()
+	return "\nDELIMITER $$\n" + *sp.Definition + "$$\nDELIMITER ;\n"
 }
 
-//GenerateUpd -
+// GenerateUpd -
 func (db *MysqlStoredProcedure) GenerateUpd(sp *pb2.StoredProcedure, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString(db.GenerateDel(sp, context))
-	b.WriteString(*sp.Definition)
-	return b.String()
+	return db.GenerateDel(sp, context) + db.GenerateNew(sp, context)
 }
 
-//GenerateDel -
+// GenerateDel -
 func (db *MysqlStoredProcedure) GenerateDel(sp *pb2.StoredProcedure, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString("\nDROP PROECURE ")
-	b.WriteString(*sp.Name)
-	b.WriteString(";\n")
-	return b.String()
+	return "\n" + sp.GetDropDeclaration() + ";\n"
 }
 
-//Query -
+// Query - rebuilds the CREATE statement from information_schema (ROUTINE_DEFINITION is only the body)
 func (db *MysqlStoredProcedure) Query(context interface{}) string {
-	dbName := context.(string)
-	return fmt.Sprintf(`select ROUTINE_NAME,ROUTINE_DEFINITION,'','',0 from information_schema.routines
-		where routine_schema = '%s'`, dbName)
+	return "SELECT r.routine_name," + `
+		CONCAT('CREATE ', r.routine_type, ' ` + "`" + `', r.routine_name, '` + "`" + `(',
+			COALESCE((SELECT GROUP_CONCAT(CONCAT_WS(' ', IF(r.routine_type = 'PROCEDURE', p.parameter_mode, NULL),
+					CONCAT('` + "`" + `', p.parameter_name, '` + "`" + `'), p.dtd_identifier) ORDER BY p.ordinal_position SEPARATOR ', ')
+				FROM information_schema.parameters p
+				WHERE p.specific_schema = r.routine_schema AND p.specific_name = r.specific_name
+				AND p.routine_type = r.routine_type AND p.ordinal_position > 0), ''),
+			')',
+			IF(r.routine_type = 'FUNCTION', CONCAT(' RETURNS ', r.dtd_identifier), ''),
+			IF(r.is_deterministic = 'YES', ' DETERMINISTIC', ' NOT DETERMINISTIC'),
+			' ', r.sql_data_access, ' SQL SECURITY ', r.security_type,
+			IF(r.routine_comment <> '', CONCAT(' COMMENT ', QUOTE(r.routine_comment)), ''),
+			'\n', r.routine_definition),
+		'',
+		CONCAT('DROP ', r.routine_type, ' IF EXISTS ` + "`" + `', r.routine_name, '` + "`" + `'),
+		0
+		FROM information_schema.routines r WHERE r.routine_schema = DATABASE()
+		ORDER BY r.routine_type, r.routine_name`
 }
 
-//FromResult -
+// FromResult -
 func (db *MysqlStoredProcedure) FromResult(rows *sql.Rows, context interface{}) *pb2.StoredProcedure {
 	return c.GetProcedureFromRow(rows, context)
 }
 
-//DefineQuery -
+// DefineQuery -
 func (db *MysqlStoredProcedure) DefineQuery(context interface{}) string {
 	return ""
 }
 
-//Definition -
+// Definition -
 func (db *MysqlStoredProcedure) Definition(rows *sql.Rows) string {
 	return ""
 }

@@ -45,3 +45,44 @@ jobs:
         PGPASSWORD: postgres
         BIN: ./bin
       run: test/e2e.sh postgres
+
+  mysql:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: mysql:8.4
+            client: mysql-client
+          - image: mysql:8.0
+            client: mysql-client
+          - image: mariadb:10.11
+            client: mariadb-client
+          - image: mariadb:11.4
+            client: mariadb-client
+    services:
+      db:
+        image: ${{ matrix.image }}
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MARIADB_ROOT_PASSWORD: root
+        ports: [ "3306:3306" ]
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with:
+        go-version: '1.22'
+    - name: Build
+      run: CGO_ENABLED=0 go build -tags nooracle -o bin/ ./schema_gen ./diff_gen
+    - name: Install client
+      run: sudo apt-get update -q && sudo apt-get install -y -q ${{ matrix.client }}
+    - name: Wait for server
+      run: for i in $(seq 1 60); do mysql -h127.0.0.1 -uroot -proot -e 'select 1' && break; sleep 2; done
+    - name: Convergence test
+      env:
+        MYHOST: 127.0.0.1
+        MYPORT: 3306
+        MYUSER: root
+        MYPASSWORD: root
+        BIN: ./bin
+      run: test/e2e.sh mysql

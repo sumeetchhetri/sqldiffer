@@ -201,6 +201,11 @@ func init() {
 	}
 }
 
+// MyQuoteIdent - quotes a MySQL/MariaDB identifier with backticks
+func MyQuoteIdent(name string) string {
+	return "`" + strings.ReplaceAll(name, "`", "``") + "`"
+}
+
 // PgQuoteIdent - quotes a PostgreSQL identifier unless it is a plain lowercase, non-reserved name
 func PgQuoteIdent(name string) string {
 	if pgPlainIdent.MatchString(name) && !pgReserved[name] {
@@ -411,6 +416,11 @@ func TableEq(t1, t2 *pb2.Table) bool {
 		return false
 	}
 	if *t1.Name != *t2.Name || (t1.IsTemp != nil && t2.IsTemp != nil && *t1.IsTemp != *t2.IsTemp) {
+		return false
+	}
+	// containment below is one-directional; equal sizes make it a set comparison
+	if len(t1.Columns) != len(t2.Columns) || len(t1.Triggers) != len(t2.Triggers) ||
+		len(t1.Indexes) != len(t2.Indexes) || len(t1.Constraints) != len(t2.Constraints) {
 		return false
 	}
 	if t1.Columns != nil && t2.Columns != nil {
@@ -664,7 +674,8 @@ func GetIndexFromRow(rows *sql.Rows, context interface{}) *pb2.Index {
 	}
 
 	if col != "" {
-		exsp, ok := indxsColMap[*sp.Name]
+		// index names are only unique per table (MySQL "PRIMARY", same names on different tables)
+		exsp, ok := indxsColMap[*sp.TableName+"\x00"+*sp.Name]
 		if ok {
 			if !strings.Contains(col, ",") {
 				exsp.Columns = append(exsp.Columns, col)

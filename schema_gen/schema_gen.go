@@ -130,6 +130,7 @@ func generateSchema(action *c.SchemaDiffAction) {
 		ps := pb2.Db_ORACLE
 		tdb.Type = &ps
 	} else if *action.DatabaseType == "mysql" {
+		tdb.SchemaName = action.DatabaseName
 		action.Db = &db.MysqlDb{}
 		action.Table = &tb.MysqlTable{}
 		action.Column = &co.MysqlColumn{}
@@ -796,15 +797,11 @@ func objectifyIndexes(tdb *pb2.Db, action *c.SchemaDiffAction, ch chan int) {
 			*tvw.Definition = strings.Replace(*tvw.Definition, " ON ONLY "+*tdb.SchemaName+".", " ON ONLY ", 1)
 		}
 		//fmt.Printf("Objectifying index %s\n", *tvw.Name)
-		_, ok := action.Indexes[*tvw.TableName]
-		if !ok {
-			action.Indexes[*tvw.TableName] = make([]*pb2.Index, 0)
-		}
-		action.Indexes[*tvw.TableName] = append(action.Indexes[*tvw.TableName], tvw)
-
-		_, ok = action.Indexess[*tvw.Name]
-		if !ok {
-			action.Indexess[*tvw.Name] = tvw
+		// one row per index column (Oracle): later rows were merged into the first by FromResult
+		ikey := *tvw.TableName + "\x00" + *tvw.Name
+		if _, ok := action.Indexess[ikey]; !ok {
+			action.Indexess[ikey] = tvw
+			action.Indexes[*tvw.TableName] = append(action.Indexes[*tvw.TableName], tvw)
 		}
 	}
 	err = rows.Err()

@@ -16,3 +16,4 @@ CREATE TABLE line_ref(a int, b int);
 CREATE VIEW v_old AS SELECT 1 AS one;
 CREATE VIEW v_base AS SELECT id FROM parent;
 CREATE VIEW v_on_base AS SELECT id FROM v_base;
+CREATE TABLE same_but_extra(id int PRIMARY KEY, a int, extra int);

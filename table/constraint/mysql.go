@@ -1,92 +1,89 @@
 package constraint
 
 import (
-	"bytes"
-	sql "database/sql"
+	"database/sql"
 	"fmt"
+
 	c "github.com/sumeetchhetri/sqldiffer/common"
-	"strings"
-	//proto "github.com/golang/protobuf/proto"
 	pb2 "github.com/sumeetchhetri/sqldiffer/protos"
 )
 
-//MysqlConstraint -
+// MysqlConstraint - Definition holds the canonical constraint clause built by Query
 type MysqlConstraint struct {
 }
 
-//GenerateNew -
+// GenerateNew - context is the *pb2.Table when the table is being created (primary key already inline)
 func (db *MysqlConstraint) GenerateNew(cn *pb2.Constraint, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString("\nALTER TABLE ")
-	b.WriteString(*cn.TableName)
-	if *cn.Type == "NOT NULL" {
-		b.WriteString("MODIFY COLUMN ")
-		b.WriteString(cn.Columns[0])
-		b.WriteString(" NOT NULL")
-	} else if *cn.Type == "UNIQUE" {
-		b.WriteString(" ADD CONSTRAINT ")
-		b.WriteString(*cn.Name)
-		b.WriteString(" UNIQUE(")
-		b.WriteString(strings.Join(cn.Columns, ","))
-		b.WriteString(")")
-	} else if *cn.Type == "PRIMARY KEY" {
-		b.WriteString(" ADD CONSTRAINT ")
-		b.WriteString(*cn.Name)
-		b.WriteString(" PRIMARY KEY(")
-		b.WriteString(strings.Join(cn.Columns, ","))
-		b.WriteString(")")
-	} else if *cn.Type == "FOREIGN KEY" {
-		b.WriteString(" ADD CONSTRAINT ")
-		b.WriteString(*cn.Name)
-		b.WriteString(" FOREIGN KEY(")
-		b.WriteString(cn.Columns[0])
-		b.WriteString(") REFERENCES ")
-		b.WriteString(*cn.TargetTableName)
-		b.WriteString("(")
-		b.WriteString(*cn.TargetColumnName)
-		b.WriteString(")")
+	tbl := "\nALTER TABLE " + c.MyQuoteIdent(*cn.TableName)
+	if cn.GetType() == "PRIMARY KEY" {
+		if _, newTable := context.(*pb2.Table); newTable {
+			return ""
+		}
+		return tbl + " ADD " + cn.GetDefinition() + ";\n"
 	}
-	b.WriteString(";\n")
-	return b.String()
+	return tbl + " ADD CONSTRAINT " + c.MyQuoteIdent(*cn.Name) + " " + cn.GetDefinition() + ";\n"
 }
 
-//GenerateUpd -
+// GenerateUpd -
 func (db *MysqlConstraint) GenerateUpd(cn *pb2.Constraint, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString(db.GenerateDel(cn, context))
-	b.WriteString(db.GenerateNew(cn, context))
-	return b.String()
+	return db.GenerateDel(cn, context) + db.GenerateNew(cn, context)
 }
 
-//GenerateDel -
+// GenerateDel -
 func (db *MysqlConstraint) GenerateDel(cn *pb2.Constraint, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString("\nALTER TABLE \"")
-	b.WriteString(*cn.TableName)
-	b.WriteString("\" DROP CONSTRAINT \"")
-	b.WriteString(*cn.Name)
-	b.WriteString(";\n")
-	return b.String()
+	tbl := "\nALTER TABLE " + c.MyQuoteIdent(*cn.TableName)
+	switch cn.GetType() {
+	case "PRIMARY KEY":
+		return tbl + " DROP PRIMARY KEY;\n"
+	case "FOREIGN KEY":
+		return tbl + " DROP FOREIGN KEY " + c.MyQuoteIdent(*cn.Name) + ";\n"
+	case "UNIQUE":
+		return tbl + " DROP INDEX " + c.MyQuoteIdent(*cn.Name) + ";\n"
+	}
+	return tbl + " DROP CONSTRAINT " + c.MyQuoteIdent(*cn.Name) + ";\n"
 }
 
-//CountQuery -
+// CountQuery -
 func (db *MysqlConstraint) CountQuery(context interface{}) string {
 	return ""
 }
 
-//Query -
+// Query - one row per constraint; check_constraints is joined by name only (MySQL 8 has no table_name there)
 func (db *MysqlConstraint) Query(context interface{}) string {
 	args := context.([]interface{})
-	return fmt.Sprintf(`select c1.TABLE_NAME,c1.CONSTRAINT_NAME,'','',c1.CONSTRAINT_TYPE,
-		COLUMN_NAME,0,REFERENCED_TABLE_NAME,REFERENCED_COLUMN_NAME,'' 
-		from information_schema.table_constraints c1 inner join information_schema.KEY_COLUMN_USAGE c2
-		on c1.CONSTRAINT_NAME = c2.CONSTRAINT_NAME 
-		and c1.CONSTRAINT_schema = c2.CONSTRAINT_schema
-		where c1.CONSTRAINT_schema = '%s'
-		limit %d offset %d`, args[2].(string), args[1].(int), args[0].(int))
+	return fmt.Sprintf("SELECT tc.table_name, tc.constraint_name,"+`
+		CASE tc.constraint_type
+			WHEN 'PRIMARY KEY' THEN CONCAT('PRIMARY KEY (', k.cols, ')')
+			WHEN 'UNIQUE' THEN CONCAT('UNIQUE (', k.cols, ')')
+			WHEN 'FOREIGN KEY' THEN CONCAT('FOREIGN KEY (', k.cols, ') REFERENCES `+"`"+`', k.rtab, '`+"`"+` (', k.rcols,
+				') ON DELETE ', rc.delete_rule, ' ON UPDATE ', rc.update_rule)
+			WHEN 'CHECK' THEN CONCAT('CHECK (', cc.check_clause, ')')
+		END,
+		COALESCE(cc.check_clause, ''), tc.constraint_type, COALESCE(k.plain, ''), 0, k.rtab, k.rplain, ''
+		FROM information_schema.table_constraints tc
+		LEFT JOIN (
+			SELECT table_name, constraint_name,
+				GROUP_CONCAT(CONCAT('`+"`"+`', column_name, '`+"`"+`') ORDER BY ordinal_position SEPARATOR ', ') cols,
+				GROUP_CONCAT(column_name ORDER BY ordinal_position) plain,
+				MAX(referenced_table_name) rtab,
+				GROUP_CONCAT(CONCAT('`+"`"+`', referenced_column_name, '`+"`"+`') ORDER BY ordinal_position SEPARATOR ', ') rcols,
+				GROUP_CONCAT(referenced_column_name ORDER BY ordinal_position) rplain
+			FROM information_schema.key_column_usage
+			WHERE table_schema = DATABASE()
+			GROUP BY table_name, constraint_name
+		) k ON k.table_name = tc.table_name AND k.constraint_name = tc.constraint_name
+		LEFT JOIN information_schema.referential_constraints rc
+			ON rc.constraint_schema = tc.constraint_schema AND rc.table_name = tc.table_name
+			AND rc.constraint_name = tc.constraint_name
+		LEFT JOIN information_schema.check_constraints cc
+			ON cc.constraint_schema = tc.constraint_schema AND cc.constraint_name = tc.constraint_name
+			AND tc.constraint_type = 'CHECK'
+		WHERE tc.table_schema = DATABASE()
+		ORDER BY tc.table_name, tc.constraint_name
+		LIMIT %d OFFSET %d`, args[1].(int), args[0].(int))
 }
 
-//FromResult -
+// FromResult -
 func (db *MysqlConstraint) FromResult(rows *sql.Rows, context interface{}) *pb2.Table {
 	return c.GetConstraintFromRow(rows, context)
 }

@@ -19,7 +19,8 @@ postgres)
 mariadb | mysql)
   img=mariadb:10.11; [ "$engine" = mysql ] && img=mysql:8.4
   docker run -d --name "$name" -p 13306:3306 -e MYSQL_ROOT_PASSWORD=root -e MARIADB_ROOT_PASSWORD=root "$img" >/dev/null
-  wait_for "docker exec $name sh -c 'mysqladmin -uroot -proot ping 2>/dev/null || mariadb-admin -uroot -proot ping'"
+  # over TCP: the image's first-run init uses a socket-only temporary server, then restarts
+  wait_for "docker exec $name sh -c 'mysql -h127.0.0.1 -uroot -proot -e \"select 1\" 2>/dev/null || mariadb -h127.0.0.1 -uroot -proot -e \"select 1\"'"
   echo "export MYHOST=127.0.0.1 MYPORT=13306 MYUSER=root MYPASSWORD=root"
   ;;
 oracle)

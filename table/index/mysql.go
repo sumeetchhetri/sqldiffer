@@ -1,104 +1,59 @@
 package index
 
 import (
-	sql "database/sql"
+	"database/sql"
 
 	c "github.com/sumeetchhetri/sqldiffer/common"
-
-	//proto "github.com/golang/protobuf/proto"
-	"bytes"
-	"strings"
-
 	pb2 "github.com/sumeetchhetri/sqldiffer/protos"
 )
 
-//MysqlIndex -
+// MysqlIndex - Definition holds the full CREATE INDEX statement built by Query
 type MysqlIndex struct {
 }
 
-//GenerateNew -
+// GenerateNew -
 func (db *MysqlIndex) GenerateNew(in *pb2.Index, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString("\nCREATE ")
-	var typ, uniq string
-	v, ok := in.Props["Arg1"]
-	if ok {
-		typ = v
-	}
-	v, ok = in.Props["Arg2"]
-	if ok {
-		uniq = v
-	}
-	if typ == "FULLTEXT" || typ == "SPATIAL" {
-		b.WriteString(typ)
-		b.WriteString(" ")
-		typ = ""
-	}
-	if uniq == "Unique" {
-		b.WriteString(uniq)
-		b.WriteString(" ")
-		typ = ""
-	}
-	b.WriteString("INDEX ")
-	b.WriteString(*in.Name)
-	if typ != "" {
-		b.WriteString("USING ")
-		b.WriteString(v)
-		b.WriteString(" ")
-	}
-	b.WriteString("ON ")
-	b.WriteString(*in.TableName)
-	b.WriteString("(")
-	b.WriteString(strings.Join(in.Columns, ","))
-	b.WriteString(");\n")
-	return b.String()
+	return "\n" + in.GetDefinition() + ";\n"
 }
 
-//GenerateUpd -
+// GenerateUpd -
 func (db *MysqlIndex) GenerateUpd(in *pb2.Index, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString(db.GenerateDel(in, context))
-	b.WriteString(db.GenerateNew(in, context))
-	return b.String()
+	return db.GenerateDel(in, context) + db.GenerateNew(in, context)
 }
 
-//GenerateDel -
+// GenerateDel -
 func (db *MysqlIndex) GenerateDel(in *pb2.Index, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString("\nDROP INDEX ")
-	b.WriteString(*in.Name)
-	b.WriteString(";\n")
-	return b.String()
+	return "\nDROP INDEX " + c.MyQuoteIdent(*in.Name) + " ON " + c.MyQuoteIdent(*in.TableName) + ";\n"
 }
 
-//CountQuery -
+// CountQuery -
 func (db *MysqlIndex) CountQuery(context interface{}) string {
 	return ""
 }
 
-//Query -
+// Query - primary keys and unique indexes are constraints (MySQL lists unique indexes as UNIQUE constraints)
 func (db *MysqlIndex) Query(context interface{}) string {
-	return `select table_name,
-				index_name,
-				'',
-				group_concat(column_name order by seq_in_index) as index_columns,
-				index_type,
-				case non_unique
-					when 1 then ''
-					else 'Unique'
-					end as is_unique
-			from information_schema.statistics
-			where table_schema = '%s'
-			group by index_schema,
-				index_name,
-				index_type,
-				non_unique,
-				table_name
-			order by index_schema,
-				index_name;`
+	return "SELECT s.table_name, s.index_name," + `
+		CONCAT('CREATE ', IF(MAX(s.non_unique) = 0, 'UNIQUE ', ''),
+			IF(MAX(s.index_type) IN ('FULLTEXT', 'SPATIAL'), CONCAT(MAX(s.index_type), ' '), ''),
+			'INDEX ` + "`" + `', s.index_name, '` + "`" + ` ON ` + "`" + `', s.table_name, '` + "`" + ` (',
+			GROUP_CONCAT(CONCAT('` + "`" + `', s.column_name, '` + "`" + `',
+				IF(s.sub_part IS NULL, '', CONCAT('(', s.sub_part, ')')),
+				IF(s.collation = 'D', ' DESC', '')) ORDER BY s.seq_in_index SEPARATOR ', '),
+			')', IF(MAX(s.index_type) = 'HASH', ' USING HASH', '')),
+		GROUP_CONCAT(s.column_name ORDER BY s.seq_in_index),
+		MAX(s.index_type),
+		IF(MAX(s.non_unique) = 0, 'Unique', '')
+		FROM information_schema.statistics s
+		WHERE s.table_schema = DATABASE() AND s.index_name <> 'PRIMARY'
+		AND NOT EXISTS (SELECT 1 FROM information_schema.table_constraints tc
+			WHERE tc.table_schema = s.table_schema AND tc.table_name = s.table_name
+			AND tc.constraint_name = s.index_name AND tc.constraint_type = 'UNIQUE')
+		GROUP BY s.table_name, s.index_name
+		ORDER BY s.table_name, s.index_name`
 }
 
-//FromResult -
+// FromResult -
 func (db *MysqlIndex) FromResult(rows *sql.Rows, context interface{}) *pb2.Index {
 	return c.GetIndexFromRow(rows, context)
 }
