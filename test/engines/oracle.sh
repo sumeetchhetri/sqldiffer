@@ -31,9 +31,10 @@ e_gen() { "$BIN/schema_gen" -t oracle -i "$ORAHOST" -p "$ORAPORT" -u "$1" -n "$O
 e_diffargs() { echo "-t oracle -m $ORASERVICE"; }
 e_apply() { _sqlplus "$1" p <"$2" >/dev/null; }
 e_preamble_filter() { cat; }
-# DDL of every user object, schema-neutral, without storage clauses; system-generated names normalised
+# DDL of every user object, schema-neutral, without storage clauses; system-generated names normalised.
+# START WITH is the sequence's current value, and Oracle cannot remove a default (DEFAULT NULL is equivalent)
 e_dump() {
-  _sqlplus "$1" p <<'EOF' | sed -E 's/SYS_C[0-9]+/SYS_C/g; s/[[:space:]]+$//; /^$/d; s/,$//' | { grep -v '^ *USING INDEX *$' || true; }
+  _sqlplus "$1" p <<'EOF' | sed -E 's/SYS_C[0-9]+/SYS_C/g; s/[[:space:]]+$//; /^$/d; s/,$//; s/ START WITH [0-9]+//; s/ DEFAULT NULL$//' | { grep -v '^ *USING INDEX *$' || true; }
 BEGIN
   DBMS_METADATA.SET_TRANSFORM_PARAM(DBMS_METADATA.SESSION_TRANSFORM, 'EMIT_SCHEMA', FALSE);
   DBMS_METADATA.SET_TRANSFORM_PARAM(DBMS_METADATA.SESSION_TRANSFORM, 'SEGMENT_ATTRIBUTES', FALSE);

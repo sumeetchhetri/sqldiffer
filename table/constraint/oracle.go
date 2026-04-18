@@ -1,125 +1,71 @@
 package constraint
 
 import (
-	"bytes"
 	sql "database/sql"
 	"fmt"
-	//"regexp"
+
 	c "github.com/sumeetchhetri/sqldiffer/common"
-	"strings"
-	//"fmt"
-	//proto "github.com/golang/protobuf/proto"
 	pb2 "github.com/sumeetchhetri/sqldiffer/protos"
 )
 
-//OrclConstraint -
+// OrclConstraint - Definition holds the canonical constraint clause built by Query
 type OrclConstraint struct {
 }
 
-//GenerateNew -
+// GenerateNew -
 func (db *OrclConstraint) GenerateNew(cn *pb2.Constraint, context interface{}) string {
-	if *cn.Type == "U" {
-		var b bytes.Buffer
-		b.WriteString("\nALTER TABLE ")
-		b.WriteString(*cn.TableName)
-		b.WriteString(" ADD CONSTRAINT ")
-		b.WriteString(*cn.Name)
-		b.WriteString(" UNIQUE(")
-		b.WriteString(strings.Join(cn.Columns, ","))
-		b.WriteString(");\n/")
-		return b.String()
-	} else if *cn.Type == "P" {
-		var b bytes.Buffer
-		b.WriteString("\nALTER TABLE ")
-		b.WriteString(*cn.TableName)
-		b.WriteString(" ADD CONSTRAINT ")
-		b.WriteString(*cn.Name)
-		b.WriteString(" PRIMARY KEY(")
-		b.WriteString(strings.Join(cn.Columns, ","))
-		b.WriteString(");\n/")
-		return b.String()
-	} else if *cn.Type == "R" {
-		var b bytes.Buffer
-		b.WriteString("\nALTER TABLE ")
-		b.WriteString(*cn.TableName)
-		b.WriteString(" ADD CONSTRAINT ")
-		b.WriteString(*cn.Name)
-		b.WriteString(" FOREIGN KEY(")
-		b.WriteString(cn.Columns[0])
-		b.WriteString(") REFERENCES ")
-		b.WriteString(*cn.TargetTableName)
-		b.WriteString("(")
-		b.WriteString(*cn.TargetColumnName)
-		b.WriteString(");\n/")
-		return b.String()
-	}
-	if strings.Index(*cn.Condition, " IS NOT NULL") > 0 {
-		var b bytes.Buffer
-		b.WriteString("\nALTER TABLE \"")
-		b.WriteString(*cn.TableName)
-		b.WriteString("\" MODIFY COLUMN \"")
-		b.WriteString(cn.Columns[0])
-		b.WriteString("\" NOT NULL ENABLE;\n/")
-		return b.String()
-	}
-	var b bytes.Buffer
-	b.WriteString("\nALTER TABLE \"")
-	b.WriteString(*cn.TableName)
-	b.WriteString("\" ADD CONSTRAINT \"")
-	b.WriteString(*cn.Name)
-	b.WriteString("\" CHECK(")
-	b.WriteString(*cn.Condition)
-	b.WriteString(");\n/")
-	return b.String()
+	return "\nALTER TABLE " + c.OrQuoteIdent(*cn.TableName) + " ADD CONSTRAINT " + c.OrQuoteIdent(*cn.Name) +
+		" " + cn.GetDefinition() + ";\n"
 }
 
-//GenerateUpd -
+// GenerateUpd -
 func (db *OrclConstraint) GenerateUpd(cn *pb2.Constraint, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString(db.GenerateDel(cn, context))
-	b.WriteString(db.GenerateNew(cn, context))
-	return b.String()
+	return db.GenerateDel(cn, context) + db.GenerateNew(cn, context)
 }
 
-//GenerateDel -
+// GenerateDel -
 func (db *OrclConstraint) GenerateDel(cn *pb2.Constraint, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString("\nALTER TABLE \"")
-	b.WriteString(*cn.Name)
-	b.WriteString("\" DROP CONSTRAINT \"")
-	b.WriteString(*cn.Name)
-	b.WriteString("\";\n/")
-	return b.String()
+	return "\nALTER TABLE " + c.OrQuoteIdent(*cn.TableName) + " DROP CONSTRAINT " + c.OrQuoteIdent(*cn.Name) + ";\n"
 }
 
-//CountQuery -
+// CountQuery -
 func (db *OrclConstraint) CountQuery(context interface{}) string {
 	return "select count(1) FROM user_constraints"
 }
 
-//Query -
+// Query - one row per constraint; system NOT NULL checks are column nullability, not constraints
 func (db *OrclConstraint) Query(context interface{}) string {
 	args := context.([]interface{})
-	return fmt.Sprintf(`select * from (
-		select cols.table_name, cons.constraint_name,'',
-			COALESCE(cons.SEARCH_CONDITION_VC,' '), cons.constraint_type, cols.column_name,0 rn,'' a,'' b,'' c
-			FROM user_constraints cons INNER join user_cons_columns cols ON cons.constraint_name = cols.constraint_name 
-			AND cons.owner = cols.owner AND cons.status = 'ENABLED' 
-			AND cols.table_name IN (SELECT table_name FROM user_tables)
-			AND cons.constraint_type <> 'R'
-		UNION ALL
-		SELECT a.table_name, a.constraint_name, '','','R', a.column_name, 0 rn, c_pk.table_name, b.column_name, ''              
-		  FROM user_cons_columns a
-		  JOIN user_constraints c ON a.owner = c.owner
-								AND a.constraint_name = c.constraint_name
-		  JOIN user_constraints c_pk ON c.r_owner = c_pk.owner
-								   AND c.r_constraint_name = c_pk.constraint_name
-		  JOIN user_cons_columns b ON a.owner = b.owner
-								AND c_pk.constraint_name = b.constraint_name
-		 WHERE c.constraint_type = 'R') offset %d rows fetch next %d rows only`, args[0].(int), args[1].(int))
+	return fmt.Sprintf(`SELECT * FROM (
+		SELECT con.table_name tname, con.constraint_name cname,
+			CASE con.constraint_type
+				WHEN 'P' THEN 'PRIMARY KEY (' || cols.qlist || ')'
+				WHEN 'U' THEN 'UNIQUE (' || cols.qlist || ')'
+				WHEN 'R' THEN 'FOREIGN KEY (' || cols.qlist || ') REFERENCES "' || ref.table_name || '" (' || rcols.qlist || ')'
+					|| CASE con.delete_rule WHEN 'CASCADE' THEN ' ON DELETE CASCADE' WHEN 'SET NULL' THEN ' ON DELETE SET NULL' END
+				WHEN 'C' THEN 'CHECK (' || con.search_condition_vc || ')'
+			END def,
+			NVL(con.search_condition_vc, ' ') cond, con.constraint_type ctype, NVL(cols.plain, ' ') cols, 0 rn,
+			ref.table_name rtname, rcols.plain rcols, NULL tv
+		FROM user_constraints con
+		LEFT JOIN (SELECT constraint_name,
+				LISTAGG('"' || column_name || '"', ', ') WITHIN GROUP (ORDER BY position) qlist,
+				LISTAGG(column_name, ',') WITHIN GROUP (ORDER BY position) plain
+			FROM user_cons_columns GROUP BY constraint_name) cols ON cols.constraint_name = con.constraint_name
+		LEFT JOIN user_constraints ref ON ref.owner = con.r_owner AND ref.constraint_name = con.r_constraint_name
+		LEFT JOIN (SELECT constraint_name,
+				LISTAGG('"' || column_name || '"', ', ') WITHIN GROUP (ORDER BY position) qlist,
+				LISTAGG(column_name, ',') WITHIN GROUP (ORDER BY position) plain
+			FROM user_cons_columns GROUP BY constraint_name) rcols ON rcols.constraint_name = con.r_constraint_name
+		WHERE con.constraint_type IN ('P', 'U', 'R', 'C')
+			AND con.table_name IN (SELECT table_name FROM user_tables WHERE dropped = 'NO')
+			AND NOT (con.constraint_type = 'C' AND con.generated = 'GENERATED NAME'
+				AND con.search_condition_vc = '"' || cols.plain || '" IS NOT NULL')
+		ORDER BY con.table_name, con.constraint_name
+	) OFFSET %d ROWS FETCH NEXT %d ROWS ONLY`, args[0].(int), args[1].(int))
 }
 
-//FromResult -
+// FromResult -
 func (db *OrclConstraint) FromResult(rows *sql.Rows, context interface{}) *pb2.Table {
 	return c.GetConstraintFromRow(rows, context)
 }

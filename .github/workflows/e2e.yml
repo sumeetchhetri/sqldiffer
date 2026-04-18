@@ -86,3 +86,36 @@ jobs:
         MYPASSWORD: root
         BIN: ./bin
       run: test/e2e.sh mysql
+
+  oracle:
+    runs-on: ubuntu-latest
+    services:
+      oracle:
+        image: gvenzl/oracle-free:23-slim
+        env:
+          ORACLE_PASSWORD: orapass
+        ports: [ "1521:1521" ]
+        options: >-
+          --health-cmd healthcheck.sh --health-interval 10s --health-timeout 5s --health-retries 30
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with:
+        go-version: '1.22'
+    - name: Build
+      run: go build -o bin/ ./schema_gen ./diff_gen
+    - name: Install Oracle Instant Client
+      run: |
+        sudo apt-get update -q && sudo apt-get install -y -q libaio1t64 unzip
+        sudo ln -sf /usr/lib/x86_64-linux-gnu/libaio.so.1t64 /usr/lib/x86_64-linux-gnu/libaio.so.1
+        curl -sSLo /tmp/ic.zip https://download.oracle.com/otn_software/linux/instantclient/instantclient-basic-linuxx64.zip
+        unzip -q /tmp/ic.zip -d /opt && echo "LD_LIBRARY_PATH=$(ls -d /opt/instantclient_*)" >> "$GITHUB_ENV"
+    - name: Convergence test
+      env:
+        ORAHOST: localhost
+        ORAPORT: 1521
+        ORASERVICE: FREEPDB1
+        ORASYSPW: orapass
+        SQLPLUS: docker exec -i ${{ job.services.oracle.id }} sqlplus -s
+        BIN: ./bin
+      run: test/e2e.sh oracle

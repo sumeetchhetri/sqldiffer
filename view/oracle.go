@@ -1,52 +1,38 @@
 package view
 
 import (
-	"bytes"
 	sql "database/sql"
+	"strings"
+
 	c "github.com/sumeetchhetri/sqldiffer/common"
-	//"fmt"
-	//proto "github.com/golang/protobuf/proto"
 	pb2 "github.com/sumeetchhetri/sqldiffer/protos"
 )
 
-//OrclView -
+// OrclView -
 type OrclView struct {
 }
 
-//GenerateNew -
+// GenerateNew -
 func (db *OrclView) GenerateNew(vw *pb2.View, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString("\nCREATE VIEW \"")
-	b.WriteString(*vw.Name)
-	b.WriteString("\" AS ")
-	b.WriteString(*vw.Definition)
-	b.WriteString(";\n/")
-	return b.String()
+	return "\nCREATE VIEW " + c.OrQuoteIdent(*vw.Name) + " AS " + strings.TrimSpace(*vw.Definition) + ";\n"
 }
 
-//GenerateUpd -
+// GenerateUpd -
 func (db *OrclView) GenerateUpd(vw *pb2.View, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString(db.GenerateDel(vw, context))
-	b.WriteString(db.GenerateNew(vw, context))
-	return b.String()
+	return db.GenerateDel(vw, context) + db.GenerateNew(vw, context)
 }
 
-//GenerateDel -
+// GenerateDel -
 func (db *OrclView) GenerateDel(vw *pb2.View, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString("\nDROP VIEW ")
-	b.WriteString(*vw.Name)
-	b.WriteString(";\n/")
-	return b.String()
+	return "\nDROP VIEW " + c.OrQuoteIdent(*vw.Name) + ";\n"
 }
 
-//Query -
+// Query -
 func (db *OrclView) Query(context interface{}) string {
-	return "select view_name,text from user_views"
+	return "SELECT view_name, text FROM user_views ORDER BY view_name"
 }
 
-//FromResult -
+// FromResult -
 func (db *OrclView) FromResult(rows *sql.Rows, context interface{}) *pb2.View {
 	return c.GetViewFromRow(rows, context)
 }

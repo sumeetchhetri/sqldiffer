@@ -1,14 +1,10 @@
 package table
 
 import (
-	"bytes"
 	sql "database/sql"
 	"strings"
 
 	c "github.com/sumeetchhetri/sqldiffer/common"
-
-	//"fmt"
-	//proto "github.com/golang/protobuf/proto"
 	pb2 "github.com/sumeetchhetri/sqldiffer/protos"
 )
 
@@ -16,49 +12,37 @@ import (
 type OrclTable struct {
 }
 
-// GenerateNew -
+// GenerateNew - plain DDL ends with ';' only: a following '/' makes SQL*Plus run it twice
 func (db OrclTable) GenerateNew(tb *pb2.Table, context interface{}) string {
 	var b strings.Builder
-	if !*tb.IsTemp {
-		b.WriteString("\nCREATE TABLE \"")
+	if tb.GetIsTemp() {
+		b.WriteString("\nCREATE GLOBAL TEMPORARY TABLE ")
 	} else {
-		b.WriteString("\nCREATE GLOBAL TEMPORARY TABLE \"")
+		b.WriteString("\nCREATE TABLE ")
 	}
-	b.WriteString(*tb.Name)
-	b.WriteString("\" (")
-	f := false
-	for _, c := range tb.Columns {
+	b.WriteString(c.OrQuoteIdent(*tb.Name))
+	b.WriteString(" (")
+	for i, co := range tb.Columns {
+		if i > 0 {
+			b.WriteString(",")
+		}
 		b.WriteString("\n\t")
-		b.WriteString("\"")
-		b.WriteString(*c.Name)
-		b.WriteString("\"")
+		b.WriteString(c.OrQuoteIdent(*co.Name))
 		b.WriteString(" ")
-		b.WriteString(*c.Type)
-		b.WriteString(" ")
-		if c.Notnull != nil && *c.Notnull == true {
-			b.WriteString("NOT NULL ")
+		b.WriteString(*co.Type)
+		if strings.TrimSpace(co.GetDefVal()) != "" {
+			b.WriteString(" DEFAULT ")
+			b.WriteString(co.GetDefVal())
 		}
-		if c.DefVal != nil && strings.TrimSpace(*c.DefVal) != "" {
-			b.WriteString("DEFAULT ")
-			b.WriteString(*c.DefVal)
+		if co.GetNotnull() {
+			b.WriteString(" NOT NULL")
 		}
-		b.WriteString(",")
-		f = true
 	}
-	if f {
-		t := strings.TrimSuffix(b.String(), ",")
-		if !*tb.IsTemp {
-			t += "\n);\n/"
-		} else {
-			t += "\n) ON COMMIT DELETE ROWS;\n/"
-		}
-		return t
+	b.WriteString("\n)")
+	if tb.GetIsTemp() {
+		b.WriteString(" ON COMMIT DELETE ROWS")
 	}
-	if !*tb.IsTemp {
-		b.WriteString("\n);\n/")
-	} else {
-		b.WriteString("\n) ON COMMIT DELETE ROWS;\n/")
-	}
+	b.WriteString(";\n")
 	return b.String()
 }
 
@@ -69,16 +53,12 @@ func (db OrclTable) GenerateUpd(tb *pb2.Table, context interface{}) string {
 
 // GenerateDel -
 func (db OrclTable) GenerateDel(tb *pb2.Table, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString("\nDROP TABLE ")
-	b.WriteString(*tb.Name)
-	b.WriteString(";\n/")
-	return b.String()
+	return "\nDROP TABLE " + c.OrQuoteIdent(*tb.Name) + ";\n"
 }
 
-// Query -
+// Query - excludes tables in the recycle bin
 func (db OrclTable) Query(context interface{}) string {
-	return "SELECT table_name,temporary from user_tables"
+	return "SELECT table_name, temporary FROM user_tables WHERE dropped = 'NO' ORDER BY table_name"
 }
 
 // FromResult -

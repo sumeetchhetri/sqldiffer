@@ -201,6 +201,11 @@ func init() {
 	}
 }
 
+// OrQuoteIdent - quotes an Oracle identifier (names come from the catalog in their stored case)
+func OrQuoteIdent(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
+
 // MyQuoteIdent - quotes a MySQL/MariaDB identifier with backticks
 func MyQuoteIdent(name string) string {
 	return "`" + strings.ReplaceAll(name, "`", "``") + "`"
@@ -530,6 +535,10 @@ func GetColumnFromRow(rows *sql.Rows, context interface{}) *pb2.Table {
 	}
 	if defv.Valid {
 		defv.String = strings.TrimSpace(defv.String)
+		// Oracle reports a removed default as the literal NULL
+		if strings.EqualFold(defv.String, "NULL") {
+			defv.String = ""
+		}
 		if strings.Contains(defv.String, ".\"NEXTVAL\"") || strings.Contains(defv.String, ".\"nextval\"") {
 			defv.String = strings.Replace(defv.String, "\"", "", -1)
 		}

@@ -1,29 +1,30 @@
 package db
 
 import (
-	"fmt"
-	//proto "github.com/golang/protobuf/proto"
 	"bytes"
+	"fmt"
+
 	c "github.com/sumeetchhetri/sqldiffer/common"
 	pb2 "github.com/sumeetchhetri/sqldiffer/protos"
 )
 
-//OrclDb -
+// OrclDb -
 type OrclDb struct {
 }
 
-//GenerateURL -
+// GenerateURL - godror logfmt DSN; standalone connections avoid the session-pool race (ORA-24416)
+// when schema_gen opens several connections concurrently
 func (db *OrclDb) GenerateURL(det *c.SchemaDiffAction) string {
-	return fmt.Sprintf("%s/%s@%s:%d/%s",
+	return fmt.Sprintf(`user=%q password=%q connectString="%s:%d/%s" standaloneConnection=1`,
 		*det.User, *det.Password, *det.Host, det.Port, *det.DatabaseName)
 }
 
-//Version -
+// Version -
 func (db *OrclDb) Version() string {
 	return ""
 }
 
-//Preface -
+// Preface -
 func (db *OrclDb) Preface(dbe *pb2.Db) string {
 	var b bytes.Buffer
 	b.WriteString("--")
@@ -31,17 +32,17 @@ func (db *OrclDb) Preface(dbe *pb2.Db) string {
 	return b.String()
 }
 
-//Create -
+// Create -
 func (db *OrclDb) Create(dbe *pb2.Db) string {
-	return fmt.Sprintf("\nCREATE DATABASE%s;\n", *dbe.Name)
+	return fmt.Sprintf("\nCREATE DATABASE %s;\n", *dbe.Name)
 }
 
-//Connect -
+// Connect -
 func (db *OrclDb) Connect(dbe *pb2.Db) string {
 	return ""
 }
 
-//CreateSchema -
+// CreateSchema -
 func (db *OrclDb) CreateSchema(dbe *pb2.Db) string {
 	return ""
 }

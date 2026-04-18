@@ -3,3 +3,7 @@ CREATE TABLE parent(id NUMBER(10) PRIMARY KEY, name VARCHAR2(50), amount NUMBER(
 CREATE TABLE child(id NUMBER PRIMARY KEY, parent_id NUMBER(10), qty NUMBER);
 CREATE INDEX child_qty_old ON child(qty);
 CREATE TABLE old_table(x NUMBER);
+CREATE TABLE same_but_extra(id NUMBER PRIMARY KEY, a NUMBER, extra NUMBER);
+CREATE TABLE line(a NUMBER, b NUMBER, CONSTRAINT line_pk PRIMARY KEY (a, b));
+CREATE TABLE line_ref(id NUMBER PRIMARY KEY, a NUMBER, b NUMBER, label VARCHAR2(20));
+CREATE INDEX only_in_tgt ON line_ref(label);
