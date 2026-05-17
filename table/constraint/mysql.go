@@ -87,3 +87,12 @@ func (db *MysqlConstraint) Query(context interface{}) string {
 func (db *MysqlConstraint) FromResult(rows *sql.Rows, context interface{}) *pb2.Table {
 	return c.GetConstraintFromRow(rows, context)
 }
+
+// GenerateRename - a UNIQUE constraint is an index; MySQL cannot rename FOREIGN KEY/CHECK constraints
+func (db *MysqlConstraint) GenerateRename(from, to *pb2.Constraint) string {
+	if from.GetType() != "UNIQUE" {
+		return ""
+	}
+	return "\nALTER TABLE " + c.MyQuoteIdent(*from.TableName) + " RENAME INDEX " + c.MyQuoteIdent(*from.Name) +
+		" TO " + c.MyQuoteIdent(*to.Name) + ";\n"
+}

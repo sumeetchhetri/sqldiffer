@@ -1,6 +1,6 @@
 CREATE SEQUENCE s1 INCREMENT BY 1;
 CREATE TABLE parent(id NUMBER(10) PRIMARY KEY, name VARCHAR2(50), amount NUMBER(10,2), status VARCHAR2(10), old_col VARCHAR2(10));
-CREATE TABLE child(id NUMBER PRIMARY KEY, parent_id NUMBER(10), qty NUMBER);
+CREATE TABLE child(id NUMBER PRIMARY KEY, parent_id NUMBER(10), qty NUMBER, CONSTRAINT qty_chk CHECK (qty > 0), CONSTRAINT uq_old UNIQUE (parent_id, qty));
 CREATE INDEX child_qty_old ON child(qty);
 CREATE TABLE old_table(x NUMBER);
 CREATE TABLE same_but_extra(id NUMBER PRIMARY KEY, a NUMBER, extra NUMBER);

@@ -12,11 +12,11 @@ import (
 	pb2 "github.com/sumeetchhetri/sqldiffer/protos"
 )
 
-//PgConstraint -
+// PgConstraint -
 type PgConstraint struct {
 }
 
-//GenerateNew -
+// GenerateNew -
 func (db *PgConstraint) GenerateNew(cn *pb2.Constraint, context interface{}) string {
 	var b bytes.Buffer
 	b.WriteString("\nALTER TABLE ")
@@ -29,7 +29,7 @@ func (db *PgConstraint) GenerateNew(cn *pb2.Constraint, context interface{}) str
 	return b.String()
 }
 
-//GenerateUpd -
+// GenerateUpd -
 func (db *PgConstraint) GenerateUpd(cn *pb2.Constraint, context interface{}) string {
 	var b bytes.Buffer
 	b.WriteString(db.GenerateDel(cn, context))
@@ -37,7 +37,7 @@ func (db *PgConstraint) GenerateUpd(cn *pb2.Constraint, context interface{}) str
 	return b.String()
 }
 
-//GenerateDel -
+// GenerateDel -
 func (db *PgConstraint) GenerateDel(cn *pb2.Constraint, context interface{}) string {
 	var b bytes.Buffer
 	b.WriteString("\nALTER TABLE ")
@@ -48,12 +48,12 @@ func (db *PgConstraint) GenerateDel(cn *pb2.Constraint, context interface{}) str
 	return b.String()
 }
 
-//CountQuery -
+// CountQuery -
 func (db *PgConstraint) CountQuery(context interface{}) string {
 	return ""
 }
 
-//Query -
+// Query -
 func (db *PgConstraint) Query(context interface{}) string {
 	args := context.([]interface{})
 	return fmt.Sprintf(`SELECT rel.relname, conname, pg_get_constraintdef(con.oid), '', con.contype::text,
@@ -68,9 +68,15 @@ func (db *PgConstraint) Query(context interface{}) string {
 	ORDER BY rel.relname, conname limit %d offset %d`, args[1].(int), args[0].(int))
 }
 
-//FromResult -
+// FromResult -
 func (db *PgConstraint) FromResult(rows *sql.Rows, context interface{}) *pb2.Table {
 	args := context.([]interface{})
 	args = append(args, "postgresql")
 	return c.GetConstraintFromRow(rows, args)
+}
+
+// GenerateRename - renaming a PRIMARY KEY/UNIQUE constraint also renames its index
+func (db *PgConstraint) GenerateRename(from, to *pb2.Constraint) string {
+	return "\nALTER TABLE " + c.PgQuoteIdent(*from.TableName) + " RENAME CONSTRAINT " + c.PgQuoteIdent(*from.Name) +
+		" TO " + c.PgQuoteIdent(*to.Name) + ";\n"
 }

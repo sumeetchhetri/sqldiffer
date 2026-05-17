@@ -12,16 +12,16 @@ import (
 	pb2 "github.com/sumeetchhetri/sqldiffer/protos"
 )
 
-//PgIndex -
+// PgIndex -
 type PgIndex struct {
 }
 
-//GenerateNew -
+// GenerateNew -
 func (db *PgIndex) GenerateNew(in *pb2.Index, context interface{}) string {
 	return *in.Definition + ";\n"
 }
 
-//GenerateUpd -
+// GenerateUpd -
 func (db *PgIndex) GenerateUpd(in *pb2.Index, context interface{}) string {
 	var b bytes.Buffer
 	b.WriteString(db.GenerateDel(in, context))
@@ -29,7 +29,7 @@ func (db *PgIndex) GenerateUpd(in *pb2.Index, context interface{}) string {
 	return b.String()
 }
 
-//GenerateDel -
+// GenerateDel -
 func (db *PgIndex) GenerateDel(in *pb2.Index, context interface{}) string {
 	var b bytes.Buffer
 	b.WriteString("\nDROP INDEX IF EXISTS ")
@@ -38,12 +38,12 @@ func (db *PgIndex) GenerateDel(in *pb2.Index, context interface{}) string {
 	return b.String()
 }
 
-//CountQuery -
+// CountQuery -
 func (db *PgIndex) CountQuery(context interface{}) string {
 	return ""
 }
 
-//Query -
+// Query -
 func (db *PgIndex) Query(context interface{}) string {
 	return `SELECT t.relname, ic.relname, pg_get_indexdef(ix.indexrelid), '', '', ''
 		FROM pg_catalog.pg_index ix
@@ -56,7 +56,12 @@ func (db *PgIndex) Query(context interface{}) string {
 		ORDER BY t.relname, ic.relname`
 }
 
-//FromResult -
+// FromResult -
 func (db *PgIndex) FromResult(rows *sql.Rows, context interface{}) *pb2.Index {
 	return c.GetIndexFromRow(rows, context)
+}
+
+// GenerateRename -
+func (db *PgIndex) GenerateRename(from, to *pb2.Index) string {
+	return "\nALTER INDEX " + c.PgQuoteIdent(*from.Name) + " RENAME TO " + c.PgQuoteIdent(*to.Name) + ";\n"
 }

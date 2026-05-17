@@ -1,0 +1,4 @@
+RENAMED index CHILD_QTY_OLD -> CHILD_QTY_IDX on CHILD
+RENAMED constraint QTY_CHK -> QTY_POS on CHILD
+RENAMED constraint UQ_OLD -> UQ_PQ on CHILD
+(both system-generated names), left as is

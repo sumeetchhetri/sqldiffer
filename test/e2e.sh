@@ -32,6 +32,12 @@ e_gen $tgt tgt.pbf
 # shellcheck disable=SC2046 # e_diffargs is meant to split
 "$BIN/diff_gen" -f src.pbf -d tgt.pbf $(e_diffargs $tgt) -n -r -o diff1 >/dev/null
 cat diff1.sql
+if [ -f "$here/$engine/expect.txt" ]; then
+  while IFS= read -r want; do
+    [ -z "$want" ] && continue
+    grep -qF -- "$want" diff1.sql || { echo "FAIL: diff1.sql lacks expected line: $want"; fail=1; }
+  done <"$here/$engine/expect.txt"
+fi
 
 step "apply forward diff (stop on error)"
 if ! e_apply $tgt diff1.sql; then echo "FAIL: forward diff did not apply"; exit 1; fi

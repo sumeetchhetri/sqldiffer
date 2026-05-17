@@ -75,3 +75,8 @@ func (db *OrclIndex) FromResult(rows *sql.Rows, context interface{}) *pb2.Index 
 	in.Definition = proto.String(pfx + c.OrQuoteIdent(name) + " ON " + c.OrQuoteIdent(table) + " (" + strings.Join(in.Columns, ", ") + ")")
 	return in
 }
+
+// GenerateRename -
+func (db *OrclIndex) GenerateRename(from, to *pb2.Index) string {
+	return "\nALTER INDEX " + c.OrQuoteIdent(*from.Name) + " RENAME TO " + c.OrQuoteIdent(*to.Name) + ";\n"
+}

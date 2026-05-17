@@ -3,6 +3,7 @@ package constraint
 import (
 	sql "database/sql"
 	"fmt"
+	"strings"
 
 	c "github.com/sumeetchhetri/sqldiffer/common"
 	pb2 "github.com/sumeetchhetri/sqldiffer/protos"
@@ -68,4 +69,19 @@ func (db *OrclConstraint) Query(context interface{}) string {
 // FromResult -
 func (db *OrclConstraint) FromResult(rows *sql.Rows, context interface{}) *pb2.Table {
 	return c.GetConstraintFromRow(rows, context)
+}
+
+// GenerateRename - RENAME CONSTRAINT leaves a PRIMARY KEY/UNIQUE backing index under its old name;
+// rename that index too when it carried the old constraint name (as an inline-declared key does)
+func (db *OrclConstraint) GenerateRename(from, to *pb2.Constraint) string {
+	stmt := "\nALTER TABLE " + c.OrQuoteIdent(*from.TableName) + " RENAME CONSTRAINT " + c.OrQuoteIdent(*from.Name) +
+		" TO " + c.OrQuoteIdent(*to.Name) + ";\n"
+	if t := from.GetType(); t != "P" && t != "U" {
+		return stmt
+	}
+	lit := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+	ddl := "ALTER INDEX " + c.OrQuoteIdent(*from.Name) + " RENAME TO " + c.OrQuoteIdent(*to.Name)
+	return stmt + "BEGIN\n  FOR r IN (SELECT 1 FROM user_constraints WHERE table_name = " + lit(*from.TableName) +
+		" AND constraint_name = " + lit(*to.Name) + " AND index_name = " + lit(*from.Name) + ") LOOP\n" +
+		"    EXECUTE IMMEDIATE " + lit(ddl) + ";\n  END LOOP;\nEND;\n/\n"
 }

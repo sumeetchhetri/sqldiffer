@@ -36,6 +36,7 @@ var opts struct {
 	ReverseDiffNeeded  bool   `short:"r" long:"rdiff" description:"Whether a reverse diff is needed or not?"`
 	DiffFileName       string `short:"o" long:"out-file" description:"Diff File Name"`
 	DiffOptions        string `short:"p" long:"options" description:"Extra Diff options"`
+	Renames            string `long:"renames" default:"apply" choice:"apply" choice:"report" choice:"ignore" description:"Indexes/constraints that differ only by name: rename in place, only note them, or drop+create"`
 }
 
 func main() {
@@ -60,6 +61,7 @@ func main() {
 		ReverseDiffNeeded:  opts.ReverseDiffNeeded,
 		DiffFileName:       &opts.DiffFileName,
 		DiffOptions:        &opts.DiffOptions,
+		Renames:            opts.Renames,
 	}
 	generate(&action)
 }
@@ -249,10 +251,51 @@ func isFK(cn *pb2.Constraint) bool {
 	return false
 }
 
+// pairByKey pairs leftover source objects with leftover target objects whose key (definition without
+// the name) matches exactly one on each side; returns source index -> target index
+func pairByKey(ns, nd int, skey, dkey func(int) string, mode string) map[int]int {
+	pairs := make(map[int]int)
+	if mode == "ignore" {
+		return pairs
+	}
+	scount, dcount := make(map[string]int), make(map[string]int)
+	dpos := make(map[string]int)
+	for i := 0; i < ns; i++ {
+		scount[skey(i)]++
+	}
+	for j := 0; j < nd; j++ {
+		dcount[dkey(j)]++
+		dpos[dkey(j)] = j
+	}
+	for i := 0; i < ns; i++ {
+		if k := skey(i); scount[k] == 1 && dcount[k] == 1 {
+			pairs[i] = dpos[k]
+		}
+	}
+	return pairs
+}
+
+// renameOrNote handles an object whose definition matches but whose name differs. It returns false when
+// the caller must fall back to drop + create (rename unsupported by the dialect for this object type).
+func renameOrNote(ren *bytes.Buffer, kind, table, from, to, stmt, mode string) bool {
+	switch {
+	case c.IsSystemName(from) && c.IsSystemName(to):
+		fmt.Fprintf(ren, "\n-- sqldiffer: %s %s on %s matches %s (both system-generated names), left as is\n", kind, from, table, to)
+	case mode == "report":
+		fmt.Fprintf(ren, "\n-- sqldiffer: %s %s on %s has the same definition as %s; not renamed (--renames=report)\n", kind, from, table, to)
+	case stmt == "":
+		return false
+	default:
+		fmt.Fprintf(ren, "\n-- sqldiffer: RENAMED %s %s -> %s on %s (definition identical)", kind, from, to, table)
+		ren.WriteString(stmt)
+	}
+	return true
+}
+
 // generateTableDiff writes constraint/index drops (FKs first) then table changes to tabb, and
 // index creates then constraint creates (FKs last, after every key they may reference) to mscb
 func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction, tabb *bytes.Buffer, mscb *bytes.Buffer) {
-	var fkDrop, conDrop, idxDrop, tbl, idxNew, conNew, fkNew bytes.Buffer
+	var fkDrop, conDrop, idxDrop, ren, tbl, idxNew, conNew, fkNew bytes.Buffer
 	dropCon := func(cn *pb2.Constraint) {
 		if isFK(cn) {
 			fkDrop.WriteString(action.Constraint.GenerateDel(cn, nil))
@@ -317,6 +360,7 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 				}
 			}
 
+			var srcOnlyCons, dstOnlyCons []*pb2.Constraint
 			for _, csrc := range tsrc.Constraints {
 				var cdst *pb2.Constraint
 				for _, tmp := range tdst.Constraints {
@@ -326,11 +370,7 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 					}
 				}
 				if cdst == nil {
-					_, ok := donem[*csrc.Name+*csrc.Definition]
-					if !ok {
-						donem[*csrc.Name+*csrc.Definition] = true
-						newCon(csrc, nil)
-					}
+					srcOnlyCons = append(srcOnlyCons, csrc)
 				} else if !c.ConstraintEq(csrc, cdst) {
 					_, ok := donem[*csrc.Name+*csrc.Definition]
 					if !ok {
@@ -349,10 +389,40 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 					}
 				}
 				if csrc == nil {
+					dstOnlyCons = append(dstOnlyCons, cdst)
+				}
+			}
+			conPairs := pairByKey(len(srcOnlyCons), len(dstOnlyCons),
+				func(i int) string { return c.ConstraintSignature(srcOnlyCons[i]) },
+				func(j int) string { return c.ConstraintSignature(dstOnlyCons[j]) }, action.Renames)
+			conPaired := make(map[int]bool)
+			for i, csrc := range srcOnlyCons {
+				if j, ok := conPairs[i]; ok {
+					cdst := dstOnlyCons[j]
+					stmt := ""
+					if r, ok := action.Constraint.(c.ConstraintRenamer); ok {
+						stmt = r.GenerateRename(cdst, csrc)
+					}
+					if renameOrNote(&ren, "constraint", *tsrc.Name, *cdst.Name, *csrc.Name, stmt, action.Renames) {
+						conPaired[j] = true
+						continue
+					}
+					dropCon(cdst)
+					conPaired[j] = true
+				}
+				_, ok := donem[*csrc.Name+*csrc.Definition]
+				if !ok {
+					donem[*csrc.Name+*csrc.Definition] = true
+					newCon(csrc, nil)
+				}
+			}
+			for j, cdst := range dstOnlyCons {
+				if !conPaired[j] {
 					dropCon(cdst)
 				}
 			}
 
+			var srcOnlyIdx, dstOnlyIdx []*pb2.Index
 			for _, csrc := range tsrc.Indexes {
 				var cdst *pb2.Index
 				for _, tmp := range tdst.Indexes {
@@ -362,7 +432,7 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 					}
 				}
 				if cdst == nil {
-					idxNew.WriteString(action.Index.GenerateNew(csrc, nil))
+					srcOnlyIdx = append(srcOnlyIdx, csrc)
 				} else if !c.IndexEq(csrc, cdst) {
 					idxDrop.WriteString(action.Index.GenerateDel(cdst, nil))
 					idxNew.WriteString(action.Index.GenerateNew(csrc, nil))
@@ -377,6 +447,30 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 					}
 				}
 				if csrc == nil {
+					dstOnlyIdx = append(dstOnlyIdx, cdst)
+				}
+			}
+			idxPairs := pairByKey(len(srcOnlyIdx), len(dstOnlyIdx),
+				func(i int) string { return c.IndexSignature(srcOnlyIdx[i]) },
+				func(j int) string { return c.IndexSignature(dstOnlyIdx[j]) }, action.Renames)
+			idxPaired := make(map[int]bool)
+			for i, csrc := range srcOnlyIdx {
+				if j, ok := idxPairs[i]; ok {
+					cdst := dstOnlyIdx[j]
+					stmt := ""
+					if r, ok := action.Index.(c.IndexRenamer); ok {
+						stmt = r.GenerateRename(cdst, csrc)
+					}
+					idxPaired[j] = true
+					if renameOrNote(&ren, "index", *tsrc.Name, *cdst.Name, *csrc.Name, stmt, action.Renames) {
+						continue
+					}
+					idxDrop.WriteString(action.Index.GenerateDel(cdst, nil))
+				}
+				idxNew.WriteString(action.Index.GenerateNew(csrc, nil))
+			}
+			for j, cdst := range dstOnlyIdx {
+				if !idxPaired[j] {
 					idxDrop.WriteString(action.Index.GenerateDel(cdst, nil))
 				}
 			}
@@ -395,7 +489,7 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 			tbl.WriteString(action.Table.GenerateDel(tdst, nil))
 		}
 	}
-	for _, buf := range []*bytes.Buffer{&fkDrop, &conDrop, &idxDrop, &tbl} {
+	for _, buf := range []*bytes.Buffer{&fkDrop, &conDrop, &idxDrop, &ren, &tbl} {
 		tabb.Write(buf.Bytes())
 	}
 	for _, buf := range []*bytes.Buffer{&idxNew, &conNew, &fkNew} {

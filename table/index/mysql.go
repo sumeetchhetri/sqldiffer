@@ -57,3 +57,9 @@ func (db *MysqlIndex) Query(context interface{}) string {
 func (db *MysqlIndex) FromResult(rows *sql.Rows, context interface{}) *pb2.Index {
 	return c.GetIndexFromRow(rows, context)
 }
+
+// GenerateRename - MySQL 5.7+, MariaDB 10.5.2+
+func (db *MysqlIndex) GenerateRename(from, to *pb2.Index) string {
+	return "\nALTER TABLE " + c.MyQuoteIdent(*from.TableName) + " RENAME INDEX " + c.MyQuoteIdent(*from.Name) +
+		" TO " + c.MyQuoteIdent(*to.Name) + ";\n"
+}
