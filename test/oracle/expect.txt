@@ -2,3 +2,5 @@ RENAMED index CHILD_QTY_OLD -> CHILD_QTY_IDX on CHILD
 RENAMED constraint QTY_CHK -> QTY_POS on CHILD
 RENAMED constraint UQ_OLD -> UQ_PQ on CHILD
 (both system-generated names), left as is
+-- sqldiffer: DESTRUCTIVE: drops table OLD_TABLE and all its data
+-- sqldiffer: DESTRUCTIVE: drops column PARENT.OLD_COL and its data

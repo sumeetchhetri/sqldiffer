@@ -37,18 +37,19 @@ var opts struct {
 	DiffFileName       string `short:"o" long:"out-file" description:"Diff File Name"`
 	DiffOptions        string `short:"p" long:"options" description:"Extra Diff options"`
 	Renames            string `long:"renames" default:"apply" choice:"apply" choice:"report" choice:"ignore" description:"Indexes/constraints that differ only by name: rename in place, only note them, or drop+create"`
+	NoTransaction      bool   `long:"no-transaction" description:"Do not wrap PostgreSQL output in BEGIN/COMMIT"`
+	ExitCode           bool   `long:"exit-code" description:"Exit with 1 when differences were found (0 = none, 2 = error)"`
 }
 
 func main() {
 	parser := flags.NewParser(&opts, flags.Default)
 	_, err := parser.Parse()
 	if err != nil {
+		// go-flags has already printed the error or help (flags.Default includes PrintErrors)
 		if flagsErr, ok := err.(*flags.Error); ok && flagsErr.Type == flags.ErrHelp {
 			os.Exit(0)
-		} else {
-			fmt.Fprintln(os.Stderr, "Failed to parse args:", err)
-			os.Exit(2)
 		}
+		os.Exit(2)
 	}
 
 	action := c.SchemaDiffAction{
@@ -63,10 +64,12 @@ func main() {
 		DiffOptions:        &opts.DiffOptions,
 		Renames:            opts.Renames,
 	}
-	generate(&action)
+	if changes := generate(&action, !opts.NoTransaction); changes > 0 && opts.ExitCode {
+		os.Exit(1)
+	}
 }
 
-func generate(action *c.SchemaDiffAction) {
+func generate(action *c.SchemaDiffAction, txn bool) int {
 	if action.DiffFileName == nil || *action.DiffFileName == "" {
 		action.DiffFileName = proto.String("diff_" + (fmt.Sprintf("%d", time.Now().UnixNano()/int64(time.Millisecond))))
 	}
@@ -151,11 +154,50 @@ func generate(action *c.SchemaDiffAction) {
 	}
 
 	checkSchemaFiles(&dbsrc, &dbdst, action)
+	sortDb(&dbsrc)
+	sortDb(&dbdst)
 
-	generateDiff(&dbsrc, &dbdst, action, false)
+	// both scripts run against the target: its schema goes in the preface of the rollback too
+	changes := generateDiff(&dbsrc, &dbdst, &dbdst, action, false, txn)
 	if action.ReverseDiffNeeded {
-		generateDiff(&dbdst, &dbsrc, action, true)
+		generateDiff(&dbdst, &dbsrc, &dbdst, action, true, txn)
 	}
+	return changes
+}
+
+// sortDb makes the output independent of catalog query order
+func sortDb(d *pb2.Db) {
+	sort.SliceStable(d.Tables, func(i, j int) bool { return d.Tables[i].GetName() < d.Tables[j].GetName() })
+	sort.SliceStable(d.Views, func(i, j int) bool { return d.Views[i].GetName() < d.Views[j].GetName() })
+	sort.SliceStable(d.Sequences, func(i, j int) bool { return d.Sequences[i].GetName() < d.Sequences[j].GetName() })
+	sort.SliceStable(d.StoredProcs, func(i, j int) bool { return d.StoredProcs[i].GetName() < d.StoredProcs[j].GetName() })
+	for _, t := range d.Tables {
+		sort.SliceStable(t.Columns, func(i, j int) bool { return t.Columns[i].GetPos() < t.Columns[j].GetPos() })
+		sort.SliceStable(t.Constraints, func(i, j int) bool { return t.Constraints[i].GetName() < t.Constraints[j].GetName() })
+		sort.SliceStable(t.Indexes, func(i, j int) bool { return t.Indexes[i].GetName() < t.Indexes[j].GetName() })
+		sort.SliceStable(t.Triggers, func(i, j int) bool { return t.Triggers[i].GetName() < t.Triggers[j].GetName() })
+	}
+}
+
+var (
+	stmtStart   = regexp.MustCompile(`(?m)^(CREATE|ALTER|DROP)\b`)
+	destructive = regexp.MustCompile(`(?m)^-- sqldiffer: DESTRUCTIVE`)
+	renamed     = regexp.MustCompile(`(?m)^-- sqldiffer: RENAMED`)
+)
+
+// summarize returns the summary comment and the number of statements in a script body
+func summarize(body []byte) (string, int) {
+	n := 0
+	kinds := map[string]int{}
+	for _, m := range stmtStart.FindAll(body, -1) {
+		kinds[string(m)]++
+		n++
+	}
+	if n == 0 {
+		return "-- sqldiffer: no differences\n", 0
+	}
+	return fmt.Sprintf("-- sqldiffer: %d statements (%d CREATE, %d ALTER, %d DROP); %d destructive, %d renamed\n",
+		n, kinds["CREATE"], kinds["ALTER"], kinds["DROP"], len(destructive.FindAll(body, -1)), len(renamed.FindAll(body, -1))), n
 }
 
 // checkSchemaFiles refuses to diff files from different databases types or extractor versions
@@ -174,17 +216,10 @@ func checkSchemaFiles(dbsrc, dbdst *pb2.Db, action *c.SchemaDiffAction) {
 	}
 }
 
-func generateDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction, reverseDiff bool) {
+// generateDiff writes the script that turns dbdst into dbsrc; target is the database the script runs on.
+// Returns the number of statements written.
+func generateDiff(dbsrc *pb2.Db, dbdst *pb2.Db, target *pb2.Db, action *c.SchemaDiffAction, reverseDiff bool, txn bool) int {
 	var dbb, seqb, tabb, spcb, trgb, mscb bytes.Buffer
-
-	if !action.SingleDiffFile {
-		dbb.WriteString(action.Db.Preface(dbdst))
-		seqb.WriteString(action.Db.Preface(dbdst))
-		tabb.WriteString(action.Db.Preface(dbdst))
-		spcb.WriteString(action.Db.Preface(dbdst))
-		trgb.WriteString(action.Db.Preface(dbdst))
-		mscb.WriteString(action.Db.Preface(dbdst))
-	}
 
 	// View drops go before table changes (a view can block ALTER/DROP on its tables), creates after
 	var vwCreates, trgDel bytes.Buffer
@@ -208,25 +243,51 @@ func generateDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction, reve
 		}
 	}
 
+	// PostgreSQL DDL is transactional: a failure part-way leaves the target untouched
+	wrapTxn := txn && *action.TargetDatabaseType == "postgres"
+	render := func(preface string, body []byte) ([]byte, int) {
+		var out bytes.Buffer
+		sum, n := summarize(body)
+		out.WriteString(preface)
+		out.WriteString(sum)
+		if wrapTxn && n > 0 {
+			out.WriteString("\nBEGIN;\n")
+		}
+		out.Write(body)
+		if wrapTxn && n > 0 {
+			out.WriteString("\nCOMMIT;\n")
+		}
+		return out.Bytes(), n
+	}
+
 	sfx := ""
 	if reverseDiff {
 		sfx = "_r"
 	}
+	total := 0
 	if !action.SingleDiffFile {
-		writeOut(*action.DiffFileName+"_db"+sfx+".sql", &dbb, false)
-		writeOut(*action.DiffFileName+"_seq"+sfx+".sql", &seqb, false)
-		writeOut(*action.DiffFileName+"_tab"+sfx+".sql", &tabb, false)
-		writeOut(*action.DiffFileName+"_spc"+sfx+".sql", &spcb, false)
-		writeOut(*action.DiffFileName+"_trg"+sfx+".sql", &trgb, false)
-		writeOut(*action.DiffFileName+"_msc"+sfx+".sql", &mscb, false)
+		for _, f := range []struct {
+			name string
+			body *bytes.Buffer
+		}{{"_db", &dbb}, {"_seq", &seqb}, {"_tab", &tabb}, {"_spc", &spcb}, {"_trg", &trgb}, {"_msc", &mscb}} {
+			out, n := render(action.Db.Preface(target), f.body.Bytes())
+			total += n
+			if n == 0 && f.body.Len() == 0 {
+				out = nil
+			}
+			writeOut(*action.DiffFileName+f.name+sfx+".sql", bytes.NewBuffer(out), false)
+		}
 	} else {
 		dbb.Write(seqb.Bytes())
 		dbb.Write(tabb.Bytes())
 		dbb.Write(spcb.Bytes())
 		dbb.Write(trgb.Bytes())
 		dbb.Write(mscb.Bytes())
-		writeOut(*action.DiffFileName+sfx+".sql", &dbb, true)
+		out, n := render("", dbb.Bytes())
+		total = n
+		writeOut(*action.DiffFileName+sfx+".sql", bytes.NewBuffer(out), true)
 	}
+	return total
 }
 
 // writeOut replaces name with buf's contents; an empty buf just removes any stale file unless always is set
@@ -344,6 +405,10 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 				if cdst == nil {
 					tbl.WriteString(action.Column.GenerateNew(csrc, nil))
 				} else if !c.ColumnEq(csrc, cdst) {
+					if *csrc.Type != *cdst.Type {
+						fmt.Fprintf(&tbl, "\n-- sqldiffer: column %s.%s changes type %s -> %s (may fail or truncate data)",
+							*tsrc.Name, *csrc.Name, *cdst.Type, *csrc.Type)
+					}
 					tbl.WriteString(action.Column.GenerateUpd(csrc, cdst))
 				}
 			}
@@ -356,6 +421,7 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 					}
 				}
 				if csrc == nil {
+					fmt.Fprintf(&tbl, "\n-- sqldiffer: DESTRUCTIVE: drops column %s.%s and its data", *tdst.Name, *cdst.Name)
 					tbl.WriteString(action.Column.GenerateDel(cdst, nil))
 				}
 			}
@@ -486,6 +552,7 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 		}
 		if tsrc == nil {
 			// FKs from surviving tables into a dropped table must go before the DROP TABLE
+			fmt.Fprintf(&tbl, "\n-- sqldiffer: DESTRUCTIVE: drops table %s and all its data", *tdst.Name)
 			tbl.WriteString(action.Table.GenerateDel(tdst, nil))
 		}
 	}
@@ -562,6 +629,7 @@ func generateSequenceDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffActi
 			}
 		}
 		if tsrc == nil {
+			fmt.Fprintf(seqb, "\n-- sqldiffer: DESTRUCTIVE: drops sequence %s (its current value is lost)", *tdst.Name)
 			seqb.WriteString(action.Sequence.GenerateDel(tdst, nil))
 		}
 	}

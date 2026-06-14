@@ -54,6 +54,8 @@ Application Options:
   -p, --options=                                  Extra Diff options
       --renames=[apply|report|ignore]              Indexes/constraints that differ only by name: rename in
                                                   place, only note them, or drop+create (default: apply)
+      --no-transaction                              Do not wrap PostgreSQL output in BEGIN/COMMIT
+      --exit-code                                   Exit 1 when differences were found (0 = none, 2 = error)
 
 Help Options:
   -h, --help                                      Show this help message

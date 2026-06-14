@@ -1,3 +1,5 @@
 RENAMED index child_qty_old -> child_qty_idx on child
 RENAMED constraint uq_old -> uq_pq on child
 ALTER TABLE `child` ADD CONSTRAINT `qty_pos` CHECK
+-- sqldiffer: DESTRUCTIVE: drops table old_table and all its data
+-- sqldiffer: DESTRUCTIVE: drops column parent.old_col and its data

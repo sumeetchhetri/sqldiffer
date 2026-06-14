@@ -47,6 +47,14 @@ e_gen $tgt tgt2.pbf
 # shellcheck disable=SC2046 # e_diffargs is meant to split
 "$BIN/diff_gen" -f src.pbf -d tgt2.pbf $(e_diffargs $tgt) -n -o diff2 >/dev/null
 if nonempty diff2.sql; then echo "FAIL: re-diff not empty:"; cat diff2.sql; fail=1; fi
+# shellcheck disable=SC2046
+if ! "$BIN/diff_gen" -f src.pbf -d tgt2.pbf $(e_diffargs $tgt) -n --exit-code -o diff3 >/dev/null; then
+  echo "FAIL: --exit-code reported differences after convergence"; fail=1
+fi
+rc=0
+# shellcheck disable=SC2046
+"$BIN/diff_gen" -f src.pbf -d tgt.pbf $(e_diffargs $tgt) -n --exit-code -o diff4 >/dev/null || rc=$?
+[ $rc = 1 ] || { echo "FAIL: --exit-code returned $rc for a non-empty diff (want 1)"; fail=1; }
 
 step "native dump src == tgt"
 if ! diff <(e_dump $src | sort) <(e_dump $tgt | sort) >dump.diff; then

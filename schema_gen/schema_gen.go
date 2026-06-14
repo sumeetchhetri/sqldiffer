@@ -46,12 +46,11 @@ func main() {
 	parser := flags.NewParser(&opts, flags.Default)
 	_, err := parser.Parse()
 	if err != nil {
+		// go-flags has already printed the error or help (flags.Default includes PrintErrors)
 		if flagsErr, ok := err.(*flags.Error); ok && flagsErr.Type == flags.ErrHelp {
 			os.Exit(0)
-		} else {
-			fmt.Fprintln(os.Stderr, "Failed to parse args:", err)
-			os.Exit(2)
 		}
+		os.Exit(2)
 	}
 	if opts.Password == "" {
 		fmt.Fprintln(os.Stderr, "A password is required: pass -w/--password or set SQLDIFFER_PASSWORD")

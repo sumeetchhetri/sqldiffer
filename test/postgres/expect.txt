@@ -1,3 +1,8 @@
 RENAMED index child_qty_old -> child_qty_idx on child
 RENAMED constraint qty_chk -> qty_positive on child
 RENAMED constraint uq_old -> child_parent_id_qty_key on child
+-- sqldiffer: DESTRUCTIVE: drops table old_table and all its data
+-- sqldiffer: DESTRUCTIVE: drops column parent.old_col and its data
+changes type character varying(50) -> character varying(100)
+BEGIN;
+COMMIT;
