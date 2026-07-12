@@ -1,62 +1,54 @@
 package trigger
 
 import (
-	"bytes"
-	sql "database/sql"
+	"database/sql"
+	"strings"
+
 	c "github.com/sumeetchhetri/sqldiffer/common"
-	//"fmt"
-	//proto "github.com/golang/protobuf/proto"
 	pb2 "github.com/sumeetchhetri/sqldiffer/protos"
 )
 
-//SqlsTrigger -
+// SqlsTrigger - Definition is the full CREATE TRIGGER text from sys.sql_modules
 type SqlsTrigger struct {
 	SchemaName string
 }
 
-//GenerateNew -
+// GenerateNew - CREATE TRIGGER must start its own batch
 func (db *SqlsTrigger) GenerateNew(tr *pb2.Trigger, context interface{}) string {
-	return c.GetSQLServerPreQuery() + *tr.Definition + ";\n"
+	return c.GetSQLServerPreQuery() + strings.TrimSpace(*tr.Definition) + "\nGO\n"
 }
 
-//GenerateUpd -
+// GenerateUpd -
 func (db *SqlsTrigger) GenerateUpd(tr *pb2.Trigger, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString(db.GenerateDel(tr, context))
-	b.WriteString(db.GenerateNew(tr, context))
-	return b.String()
+	return db.GenerateDel(tr, context) + db.GenerateNew(tr, context)
 }
 
-//GenerateDel -
+// GenerateDel -
 func (db *SqlsTrigger) GenerateDel(tr *pb2.Trigger, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString(c.GetSQLServerPreQuery())
-	b.WriteString("DROP TRIGGER [")
-	b.WriteString(*tr.Name)
-	b.WriteString("];\n")
-	return b.String()
+	return "\nDROP TRIGGER " + c.MsQuoteIdent(*tr.Name) + c.MsGo
 }
 
-//Query -
+// Query - DML triggers on tables of the default schema
 func (db *SqlsTrigger) Query(context interface{}) string {
-	return `SELECT sysobjects.name AS trigger_name, 
-				OBJECT_NAME(parent_obj) AS table_name,'','','','',
-				OBJECT_DEFINITION(id) AS trigger_definition
-			FROM sysobjects 
-			WHERE sysobjects.type = 'TR' `
+	return `SELECT tr.name, t.name, '', '', '', '', m.definition
+		FROM sys.triggers tr
+		JOIN sys.tables t ON t.object_id = tr.parent_id
+		JOIN sys.sql_modules m ON m.object_id = tr.object_id
+		WHERE tr.parent_class = 1 AND t.schema_id = SCHEMA_ID()
+		ORDER BY t.name, tr.name`
 }
 
-//FromResult -
+// FromResult -
 func (db *SqlsTrigger) FromResult(rows *sql.Rows, context interface{}) *pb2.Trigger {
 	return c.GetTriggerFromRow(rows, context)
 }
 
-//DefineQuery -
+// DefineQuery -
 func (db *SqlsTrigger) DefineQuery(context interface{}) string {
 	return ""
 }
 
-//GetDefinition -
+// GetDefinition -
 func (db *SqlsTrigger) GetDefinition(rows *sql.Rows) string {
 	return ""
 }

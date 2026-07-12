@@ -1,106 +1,70 @@
 package index
 
 import (
-	"bytes"
-	sql "database/sql"
-	"strings"
+	"database/sql"
 
 	c "github.com/sumeetchhetri/sqldiffer/common"
-
-	//"fmt"
-	//proto "github.com/golang/protobuf/proto"
 	pb2 "github.com/sumeetchhetri/sqldiffer/protos"
 )
 
-//SqlsIndex -
+// SqlsIndex - Definition holds the full CREATE INDEX statement built by Query
 type SqlsIndex struct {
 }
 
-//GenerateNew -
+// GenerateNew -
 func (db *SqlsIndex) GenerateNew(in *pb2.Index, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString("\nGO\nCREATE ")
-	var cexp, uniq string
-	v, ok := in.Props["Arg1"]
-	if ok {
-		cexp = v
-	}
-	v, ok = in.Props["Arg2"]
-	if ok {
-		uniq = v
-	}
-	if uniq == "UNIQUE" {
-		b.WriteString(uniq)
-		b.WriteString(" ")
-	}
-	b.WriteString("INDEX ")
-	b.WriteString(*in.Name)
-	b.WriteString(" ON ")
-	b.WriteString(*in.TableName)
-	b.WriteString("(")
-	if cexp != "" {
-		b.WriteString(cexp)
-	} else {
-		b.WriteString(strings.Join(in.Columns, ","))
-	}
-	b.WriteString(");\n/")
-	return b.String()
+	return "\n" + in.GetDefinition() + c.MsGo
 }
 
-//GenerateUpd -
+// GenerateUpd -
 func (db *SqlsIndex) GenerateUpd(in *pb2.Index, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString(db.GenerateDel(in, context))
-	b.WriteString(db.GenerateNew(in, context))
-	return b.String()
+	return db.GenerateDel(in, context) + db.GenerateNew(in, context)
 }
 
-//GenerateDel -
+// GenerateDel -
 func (db *SqlsIndex) GenerateDel(in *pb2.Index, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString("\nGO\nDROP INDEX ")
-	b.WriteString(*in.Name)
-	b.WriteString(";\n")
-	return b.String()
+	return "\nDROP INDEX " + c.MsQuoteIdent(*in.Name) + " ON " + c.MsQuoteIdent(*in.TableName) + c.MsGo
 }
 
-//CountQuery -
+// GenerateRename -
+func (db *SqlsIndex) GenerateRename(from, to *pb2.Index) string {
+	obj := c.MsQuoteIdent(*from.TableName) + "." + c.MsQuoteIdent(*from.Name)
+	return "\nEXEC sp_rename N'" + c.MsLit(obj) + "', N'" + c.MsLit(*to.Name) + "', N'INDEX'" + c.MsGo
+}
+
+// CountQuery -
 func (db *SqlsIndex) CountQuery(context interface{}) string {
 	return ""
 }
 
-//Query -
+// Query - plain (non-key) row-store indexes with INCLUDE columns and filters
 func (db *SqlsIndex) Query(context interface{}) string {
-	return `select t.[name] as table_view, i.[name] as index_name,'',
-			substring(column_names, 1, len(column_names)-1) as [columns],
-			case when i.[type] = 1 then 'Clustered index'
-				when i.[type] = 2 then 'Nonclustered unique index'
-				when i.[type] = 3 then 'XML index'
-				when i.[type] = 4 then 'Spatial index'
-				when i.[type] = 5 then 'Clustered columnstore index'
-				when i.[type] = 6 then 'Nonclustered columnstore index'
-				when i.[type] = 7 then 'Nonclustered hash index'
-				end as index_type,
-			case when i.is_unique = 1 then 'Unique'
-				else 'Not unique' end as [unique]
-		from sys.objects t
-			inner join sys.indexes i
-				on t.object_id = i.object_id
-			cross apply (select col.[name] + ', '
-							from sys.index_columns ic
-								inner join sys.columns col
-									on ic.object_id = col.object_id
-									and ic.column_id = col.column_id
-							where ic.object_id = t.object_id
-								and ic.index_id = i.index_id
-									order by col.column_id
-									for xml path ('') ) D (column_names)
-		where t.is_ms_shipped <> 1 and t.[type] = 'U' and t.[name] <> 'sysdiagrams'
-		and index_id > 0
-		order by i.[name]`
+	return `SELECT t.name, i.name,
+		'CREATE ' + CASE WHEN i.is_unique = 1 THEN 'UNIQUE ' ELSE '' END
+			+ CASE WHEN i.type = 1 THEN 'CLUSTERED' ELSE 'NONCLUSTERED' END
+			+ ' INDEX ' + QUOTENAME(i.name) + ' ON ' + QUOTENAME(t.name) + ' (' + k.qlist + ')'
+			+ ISNULL(' INCLUDE (' + inc.qlist + ')', '') + ISNULL(' WHERE ' + i.filter_definition, ''),
+		k.plain, CAST(i.type AS varchar(10)), CASE WHEN i.is_unique = 1 THEN 'Unique' ELSE '' END
+		FROM sys.indexes i
+		JOIN sys.tables t ON t.object_id = i.object_id
+		CROSS APPLY (SELECT
+				STRING_AGG(CAST(QUOTENAME(col.name) AS nvarchar(max)) + CASE WHEN ic.is_descending_key = 1 THEN ' DESC' ELSE '' END, ', ')
+					WITHIN GROUP (ORDER BY ic.key_ordinal) AS qlist,
+				STRING_AGG(CAST(col.name AS nvarchar(max)), ',') WITHIN GROUP (ORDER BY ic.key_ordinal) AS plain
+			FROM sys.index_columns ic
+			JOIN sys.columns col ON col.object_id = ic.object_id AND col.column_id = ic.column_id
+			WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal > 0) k
+		OUTER APPLY (SELECT
+				STRING_AGG(CAST(QUOTENAME(col.name) AS nvarchar(max)), ', ') WITHIN GROUP (ORDER BY ic.index_column_id) AS qlist
+			FROM sys.index_columns ic
+			JOIN sys.columns col ON col.object_id = ic.object_id AND col.column_id = ic.column_id
+			WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 1) inc
+		WHERE t.schema_id = SCHEMA_ID() AND t.is_ms_shipped = 0 AND t.name <> 'sysdiagrams'
+			AND i.type IN (1, 2) AND i.is_primary_key = 0 AND i.is_unique_constraint = 0 AND i.is_hypothetical = 0
+		ORDER BY t.name, i.name`
 }
 
-//FromResult -
+// FromResult -
 func (db *SqlsIndex) FromResult(rows *sql.Rows, context interface{}) *pb2.Index {
 	return c.GetIndexFromRow(rows, context)
 }

@@ -1,54 +1,40 @@
 package view
 
 import (
-	sql "database/sql"
-	//"fmt"
+	"database/sql"
+	"strings"
+
 	c "github.com/sumeetchhetri/sqldiffer/common"
-	//proto "github.com/golang/protobuf/proto"
-	"bytes"
 	pb2 "github.com/sumeetchhetri/sqldiffer/protos"
 )
 
-//SqlsView -
+// SqlsView - Definition is the full CREATE VIEW text from sys.sql_modules
 type SqlsView struct {
 }
 
-//GenerateNew -
+// GenerateNew - CREATE VIEW must start its own batch
 func (db *SqlsView) GenerateNew(vw *pb2.View, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString(c.GetSQLServerPreQuery())
-	b.WriteString(*vw.Definition)
-	b.WriteString("\n")
-	return b.String()
+	return c.GetSQLServerPreQuery() + strings.TrimSpace(*vw.Definition) + "\nGO\n"
 }
 
-//GenerateUpd -
+// GenerateUpd -
 func (db *SqlsView) GenerateUpd(vw *pb2.View, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString(db.GenerateDel(vw, context))
-	b.WriteString(db.GenerateNew(vw, context))
-	return b.String()
+	return db.GenerateDel(vw, context) + db.GenerateNew(vw, context)
 }
 
-//GenerateDel -
+// GenerateDel -
 func (db *SqlsView) GenerateDel(vw *pb2.View, context interface{}) string {
-	var b bytes.Buffer
-	b.WriteString(c.GetSQLServerPreQuery())
-	b.WriteString("DROP VIEW [")
-	b.WriteString(*vw.Name)
-	b.WriteString("];\n")
-	return b.String()
+	return "\nDROP VIEW " + c.MsQuoteIdent(*vw.Name) + c.MsGo
 }
 
-//Query -
+// Query -
 func (db *SqlsView) Query(context interface{}) string {
-	return `select object_name(o.object_id),definition
-		from sys.objects     o
-		join sys.sql_modules m on m.object_id = o.object_id
-		and o.type      = 'V'`
+	return `SELECT v.name, m.definition FROM sys.views v
+		JOIN sys.sql_modules m ON m.object_id = v.object_id
+		WHERE v.schema_id = SCHEMA_ID() AND v.is_ms_shipped = 0 ORDER BY v.name`
 }
 
-//FromResult -
+// FromResult -
 func (db *SqlsView) FromResult(rows *sql.Rows, context interface{}) *pb2.View {
 	return c.GetViewFromRow(rows, context)
 }

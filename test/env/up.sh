@@ -41,7 +41,7 @@ oracle)
 sqlserver)
   docker run -d --name "$name" -p 11433:1433 -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD='Sqld1ffer!' mcr.microsoft.com/mssql/server:2022-latest >/dev/null
   wait_for "docker exec $name /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Sqld1ffer!' -Q 'select 1'"
-  echo "export MSHOST=localhost MSPORT=11433 MSUSER=sa MSPASSWORD='Sqld1ffer!' SQLCMD='docker exec -i $name /opt/mssql-tools18/bin/sqlcmd -C -b'"
+  echo "export MSHOST=localhost MSPORT=11433 MSUSER=sa MSPASSWORD='Sqld1ffer!' SQLCMD_SERVER=localhost,1433 SQLCMD='docker exec -i $name /opt/mssql-tools18/bin/sqlcmd -C -b'"
   ;;
 *) echo "unknown engine $engine" >&2; exit 2 ;;
 esac

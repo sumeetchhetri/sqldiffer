@@ -3,3 +3,4 @@
 cmds
 .vscode/*
 bin/
+sqldiffer-deltas/

@@ -235,6 +235,19 @@ func IsSystemName(name string) bool {
 	return systemName.MatchString(name)
 }
 
+// MsQuoteIdent - quotes a SQL Server identifier with brackets
+func MsQuoteIdent(name string) string {
+	return "[" + strings.ReplaceAll(name, "]", "]]") + "]"
+}
+
+// MsLit - a T-SQL string literal body (quotes doubled)
+func MsLit(s string) string {
+	return strings.ReplaceAll(s, "'", "''")
+}
+
+// MsGo - terminates a SQL Server statement and its batch
+const MsGo = ";\nGO\n"
+
 // OrQuoteIdent - quotes an Oracle identifier (names come from the catalog in their stored case)
 func OrQuoteIdent(name string) string {
 	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`

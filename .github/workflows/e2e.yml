@@ -119,3 +119,36 @@ jobs:
         SQLPLUS: docker exec -i ${{ job.services.oracle.id }} sqlplus -s
         BIN: ./bin
       run: test/e2e.sh oracle
+
+  sqlserver:
+    runs-on: ubuntu-latest
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: Y
+          MSSQL_SA_PASSWORD: Sqld1ffer!
+        ports: [ "1433:1433" ]
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with:
+        go-version: '1.22'
+    - name: Build
+      run: CGO_ENABLED=0 go build -tags nooracle -o bin/ ./schema_gen ./diff_gen
+    - name: Wait for server
+      run: |
+        for i in $(seq 1 60); do
+          docker exec ${{ job.services.mssql.id }} /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Sqld1ffer!' -Q 'select 1' && break
+          sleep 2
+        done
+    - name: Convergence test
+      env:
+        MSHOST: localhost
+        MSPORT: 1433
+        MSUSER: sa
+        MSPASSWORD: Sqld1ffer!
+        SQLCMD_SERVER: localhost,1433
+        SQLCMD: docker exec -i ${{ job.services.mssql.id }} /opt/mssql-tools18/bin/sqlcmd -C -b
+        BIN: ./bin
+      run: test/e2e.sh sqlserver
