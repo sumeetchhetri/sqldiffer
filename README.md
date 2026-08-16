@@ -29,6 +29,8 @@ Application Options:
   -s, --sch-nam=                               The database schema name
   -f, --fil-nam=                               The generated schema/diff file name
       --gen-proc                               Generate stored procedure files
+      --schemas=                               main (default), all, or a comma-separated schema list
+                                               (all/lists: postgres and mysql; system schemas are skipped)
 
 Help Options:
   -h, --help                                   Show this help message
@@ -56,6 +58,7 @@ Application Options:
                                                   place, only note them, or drop+create (default: apply)
       --no-transaction                              Do not wrap PostgreSQL output in BEGIN/COMMIT
       --exit-code                                   Exit 1 when differences were found (0 = none, 2 = error)
+      --schema-map=                                 Multi-schema files: source=target schema pairs, e.g. app=app_stg
 
 Help Options:
   -h, --help                                      Show this help message

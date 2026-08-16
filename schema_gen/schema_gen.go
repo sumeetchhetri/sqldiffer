@@ -39,6 +39,7 @@ var opts struct {
 	SchemaName     string `short:"s" long:"sch-nam" description:"The database schema name"`
 	FileName       string `short:"f" long:"fil-nam" description:"The generated schema/diff file name"`
 	StoreProcFiles bool   `long:"gen-proc" description:"Generate stored procedure files"`
+	Schemas        string `long:"schemas" default:"main" description:"main (PostgreSQL -s/public, MySQL -n), all (every user schema), or a comma-separated list; all and lists: postgres and mysql only"`
 }
 var fc int64 = 1000000000
 
@@ -70,11 +71,98 @@ func main() {
 		IsDiffNeeded:   false,
 		StoreProcFiles: opts.StoreProcFiles,
 	}
-	//fmt.Println("%!", action)
-	generateSchema(&action)
+	if action.FileName == nil || *action.FileName == "" {
+		action.FileName = proto.String("schema_" + (fmt.Sprintf("%d", time.Now().UnixNano()/int64(time.Millisecond))) + ".pbf")
+	}
+	var tdb *pb2.Db
+	if opts.Schemas == "" || opts.Schemas == "main" {
+		tdb = generateSchema(&action)
+	} else {
+		tdb = generateSchemas(&action, opts.Schemas)
+	}
+	writeSchemaFile(tdb, *action.FileName)
 }
 
-func generateSchema(action *c.SchemaDiffAction) {
+// generateSchemas extracts each schema as a complete single-schema Db nested in the top-level one
+func generateSchemas(action *c.SchemaDiffAction, list string) *pb2.Db {
+	var ms c.MultiSchemaDb
+	switch *action.DatabaseType {
+	case "postgres":
+		ms = &db.PgDb{}
+	case "mysql":
+		ms = &db.MysqlDb{}
+	default:
+		c.Fatal("--schemas="+list+" is supported for postgres and mysql only; "+*action.DatabaseType+" extracts the login's own schema", nil)
+	}
+	var names []string
+	if list == "all" {
+		action.Db = ms.(c.DbIntf)
+		conn := getConn(action)
+		rows, err := conn.Query(ms.SchemaListQuery())
+		if err != nil {
+			c.Fatal("Error querying schemas", err)
+		}
+		for rows.Next() {
+			var n string
+			if err := rows.Scan(&n); err != nil {
+				c.Fatal("Error fetching schemas", err)
+			}
+			names = append(names, n)
+		}
+		if err := rows.Err(); err != nil {
+			c.Fatal("Error fetching schemas", err)
+		}
+		rows.Close()
+		conn.Close()
+	} else {
+		for _, n := range strings.Split(list, ",") {
+			if n = strings.TrimSpace(n); n != "" {
+				names = append(names, n)
+			}
+		}
+	}
+	if len(names) == 0 {
+		c.Fatal("No schemas to extract (--schemas="+list+")", nil)
+	}
+	top := &pb2.Db{Name: proto.String(*action.DatabaseName), FormatVersion: proto.Int32(c.FormatVersion)}
+	if *action.DatabaseType == "postgres" {
+		top.SchemaName = proto.String("public")
+		if action.SchemaName != nil && *action.SchemaName != "" {
+			top.SchemaName = proto.String(*action.SchemaName)
+		}
+	} else {
+		top.SchemaName = proto.String(*action.DatabaseName)
+	}
+	for _, n := range names {
+		fmt.Printf("Schema %s\n", n)
+		a := *action
+		ms.ScopeTo(&a, n)
+		sub := generateSchema(&a)
+		top.Type, top.Version = sub.Type, sub.Version
+		top.Schemas = append(top.Schemas, sub)
+	}
+	return top
+}
+
+func writeSchemaFile(tdb *pb2.Db, name string) {
+	f, err := os.Create(name)
+	if err != nil {
+		c.Fatal("Unable to create schema file", err)
+	}
+	data, err := proto.Marshal(tdb)
+	if err != nil {
+		c.Fatal("Marshalling error: ", err)
+	}
+	if _, err = f.Write(data); err != nil {
+		c.Fatal("Unable to write schema file", err)
+	}
+	if err = f.Close(); err != nil {
+		c.Fatal("Unable to write schema file", err)
+	}
+}
+
+// generateSchema extracts the schema the action's connection is scoped to
+func generateSchema(action *c.SchemaDiffAction) *pb2.Db {
 	action.Procs = make(map[string]*pb2.StoredProcedure)
 	action.Tables = make(map[string]*pb2.Table)
 	action.TablesP = make(map[string]bool)
@@ -82,10 +170,6 @@ func generateSchema(action *c.SchemaDiffAction) {
 	action.Indexess = make(map[string]*pb2.Index)
 	action.Triggers = make(map[string][]*pb2.Trigger)
 	action.Constraints = make(map[string]*pb2.Constraint)
-
-	if action.FileName == nil || *action.FileName == "" {
-		action.FileName = proto.String("schema_" + (fmt.Sprintf("%d", time.Now().UnixNano()/int64(time.Millisecond))) + ".pbf")
-	}
 
 	tdb := pb2.Db{}
 	tdb.Name = proto.String(*action.DatabaseName)
@@ -194,29 +278,13 @@ func generateSchema(action *c.SchemaDiffAction) {
 
 	mergeTriggersIndexesWithTables(&tdb, action)
 
-	f, err := os.Create(*action.FileName)
-	if err != nil {
-		c.Fatal("Unable to create schema file", err)
-	}
-
 	//Change the type to oracle as goracle is only needed for sql
 	//driver connection, the value that is persisted is always oracle
 	//for oracle database
 	if *action.DatabaseType == "godror" {
 		*action.DatabaseType = "oracle"
 	}
-
-	data, err := proto.Marshal(&tdb)
-	if err != nil {
-		c.Fatal("Marshalling error: ", err)
-	}
-
-	if _, err = f.Write(data); err != nil {
-		c.Fatal("Unable to write schema file", err)
-	}
-	if err = f.Close(); err != nil {
-		c.Fatal("Unable to write schema file", err)
-	}
+	return &tdb
 }
 
 func getConn(action *c.SchemaDiffAction) *sql.DB {

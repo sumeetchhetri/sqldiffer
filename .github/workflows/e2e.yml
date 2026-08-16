@@ -44,7 +44,7 @@ jobs:
         PGUSER: postgres
         PGPASSWORD: postgres
         BIN: ./bin
-      run: test/e2e.sh postgres
+      run: test/e2e.sh postgres && test/e2e_schemas.sh postgres
 
   mysql:
     runs-on: ubuntu-latest
@@ -85,7 +85,7 @@ jobs:
         MYUSER: root
         MYPASSWORD: root
         BIN: ./bin
-      run: test/e2e.sh mysql
+      run: test/e2e.sh mysql && test/e2e_schemas.sh mysql
 
   oracle:
     runs-on: ubuntu-latest

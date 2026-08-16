@@ -10,6 +10,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	c "github.com/sumeetchhetri/sqldiffer/common"
@@ -39,6 +40,7 @@ var opts struct {
 	Renames            string `long:"renames" default:"apply" choice:"apply" choice:"report" choice:"ignore" description:"Indexes/constraints that differ only by name: rename in place, only note them, or drop+create"`
 	NoTransaction      bool   `long:"no-transaction" description:"Do not wrap PostgreSQL output in BEGIN/COMMIT"`
 	ExitCode           bool   `long:"exit-code" description:"Exit with 1 when differences were found (0 = none, 2 = error)"`
+	SchemaMap          string `long:"schema-map" description:"Multi-schema files: source=target schema pairs, comma-separated (e.g. app=app_stg)"`
 }
 
 func main() {
@@ -63,6 +65,7 @@ func main() {
 		DiffFileName:       &opts.DiffFileName,
 		DiffOptions:        &opts.DiffOptions,
 		Renames:            opts.Renames,
+		SchemaMap:          parseSchemaMap(opts.SchemaMap),
 	}
 	if changes := generate(&action, !opts.NoTransaction); changes > 0 && opts.ExitCode {
 		os.Exit(1)
@@ -154,15 +157,159 @@ func generate(action *c.SchemaDiffAction, txn bool) int {
 	}
 
 	checkSchemaFiles(&dbsrc, &dbdst, action)
-	sortDb(&dbsrc)
-	sortDb(&dbdst)
+	pairs := pairSchemas(&dbsrc, &dbdst, action)
 
 	// both scripts run against the target: its schema goes in the preface of the rollback too
-	changes := generateDiff(&dbsrc, &dbdst, &dbdst, action, false, txn)
+	changes := generateDiff(pairs, &dbdst, action, false, txn)
 	if action.ReverseDiffNeeded {
-		generateDiff(&dbdst, &dbsrc, &dbdst, action, true, txn)
+		rev := make([]schemaPair, len(pairs))
+		for i, p := range pairs {
+			rev[i] = schemaPair{src: p.dst, dst: p.src, tgt: p.tgt, srcMissing: p.dstMissing, dstMissing: p.srcMissing}
+		}
+		generateDiff(rev, &dbdst, action, true, txn)
 	}
 	return changes
+}
+
+func parseSchemaMap(v string) map[string]string {
+	m := make(map[string]string)
+	for _, kv := range strings.Split(v, ",") {
+		if kv = strings.TrimSpace(kv); kv == "" {
+			continue
+		}
+		f := strings.SplitN(kv, "=", 2)
+		if len(f) != 2 || strings.TrimSpace(f[0]) == "" || strings.TrimSpace(f[1]) == "" {
+			c.Fatal("Invalid --schema-map entry "+kv+" (want source=target)", nil)
+		}
+		m[strings.TrimSpace(f[0])] = strings.TrimSpace(f[1])
+	}
+	return m
+}
+
+// schemaPair - one source schema and the target schema it is diffed against; tgt names the schema in the target
+// database. srcMissing/dstMissing: the schema does not exist on that side (multi-schema mode only).
+type schemaPair struct {
+	src, dst               *pb2.Db
+	tgt                    string
+	srcMissing, dstMissing bool
+}
+
+// pairSchemas returns a single pair for single-schema files, else one pair per schema on either side
+func pairSchemas(dbsrc, dbdst *pb2.Db, action *c.SchemaDiffAction) []schemaPair {
+	if len(dbsrc.Schemas) == 0 && len(dbdst.Schemas) == 0 {
+		if len(action.SchemaMap) > 0 {
+			c.Fatal("--schema-map needs schema files extracted with --schemas=all or a schema list", nil)
+		}
+		sortDb(dbsrc)
+		sortDb(dbdst)
+		return []schemaPair{{src: dbsrc, dst: dbdst, tgt: dbdst.GetSchemaName()}}
+	}
+	if _, ok := action.Db.(c.MultiSchemaDb); !ok {
+		c.Fatal("Multi-schema files are supported for postgres and mysql only", nil)
+	}
+	split := func(d *pb2.Db) []*pb2.Db {
+		if len(d.Schemas) > 0 {
+			return d.Schemas
+		}
+		if d.SchemaName == nil { // a missing target file: an empty database
+			return nil
+		}
+		return []*pb2.Db{d}
+	}
+	empty := func(like *pb2.Db, schema string) *pb2.Db {
+		return &pb2.Db{Name: like.Name, Type: like.Type, SchemaName: proto.String(schema)}
+	}
+	dstBy := make(map[string]*pb2.Db)
+	for _, d := range split(dbdst) {
+		dstBy[d.GetSchemaName()] = d
+	}
+	var pairs []schemaPair
+	used := make(map[string]bool)
+	for _, s := range split(dbsrc) {
+		tgt := s.GetSchemaName()
+		if m, ok := action.SchemaMap[tgt]; ok {
+			tgt = m
+		}
+		if used[tgt] {
+			c.Fatal("Two source schemas map to target schema "+tgt, nil)
+		}
+		used[tgt] = true
+		remapSchemaRefs(s, action.SchemaMap)
+		p := schemaPair{src: s, dst: dstBy[tgt], tgt: tgt}
+		if p.dst == nil {
+			p.dst, p.dstMissing = empty(s, tgt), true
+		}
+		pairs = append(pairs, p)
+	}
+	for _, d := range split(dbdst) {
+		if !used[d.GetSchemaName()] {
+			pairs = append(pairs, schemaPair{src: empty(d, d.GetSchemaName()), dst: d, tgt: d.GetSchemaName(), srcMissing: true})
+		}
+	}
+	for _, p := range pairs {
+		sortDb(p.src)
+		sortDb(p.dst)
+	}
+	return pairs
+}
+
+// remapSchemaRefs rewrites qualified references to mapped schemas ("app".t, `+"`app`"+`.t, app.t) inside the
+// SQL text of an extracted schema, so cross-schema references follow --schema-map
+func remapSchemaRefs(d *pb2.Db, m map[string]string) {
+	if len(m) == 0 {
+		return
+	}
+	type rx struct {
+		re  *regexp.Regexp
+		tgt string
+	}
+	var rxs []rx
+	for from, to := range m {
+		q := regexp.QuoteMeta(from)
+		rxs = append(rxs, rx{regexp.MustCompile(`(^|[^A-Za-z0-9_$."` + "`" + `])("` + q + `"|` + "`" + q + "`" + `|` + q + `)\.`), to})
+	}
+	fix := func(p *string) {
+		if p == nil {
+			return
+		}
+		for _, r := range rxs {
+			*p = r.re.ReplaceAllStringFunc(*p, func(m string) string {
+				sm := r.re.FindStringSubmatch(m)
+				switch sm[2][0] {
+				case '"':
+					return sm[1] + `"` + r.tgt + `".`
+				case '`':
+					return sm[1] + "`" + r.tgt + "`."
+				}
+				return sm[1] + r.tgt + "."
+			})
+		}
+	}
+	for _, t := range d.Tables {
+		for _, col := range t.Columns {
+			fix(col.DefVal)
+		}
+		for _, cn := range t.Constraints {
+			fix(cn.Definition)
+			fix(cn.Condition)
+		}
+		for _, in := range t.Indexes {
+			fix(in.Definition)
+		}
+		for _, tr := range t.Triggers {
+			fix(tr.Definition)
+			fix(tr.FunctionDef)
+			fix(tr.Function)
+		}
+	}
+	for _, v := range d.Views {
+		fix(v.Definition)
+	}
+	for _, sp := range d.StoredProcs {
+		fix(sp.Declaration)
+		fix(sp.DropDeclaration)
+		fix(sp.Definition)
+	}
 }
 
 // sortDb makes the output independent of catalog query order
@@ -216,32 +363,111 @@ func checkSchemaFiles(dbsrc, dbdst *pb2.Db, action *c.SchemaDiffAction) {
 	}
 }
 
-// generateDiff writes the script that turns dbdst into dbsrc; target is the database the script runs on.
-// Returns the number of statements written.
-func generateDiff(dbsrc *pb2.Db, dbdst *pb2.Db, target *pb2.Db, action *c.SchemaDiffAction, reverseDiff bool, txn bool) int {
-	var dbb, seqb, tabb, spcb, trgb, mscb bytes.Buffer
+// diffParts - one schema's diff, split into the phases the script is assembled from
+type diffParts struct {
+	seq, trgDel, vwDel, fkDrop, conDrop, idxDrop, ren, tbl, vwNew, spc, trg, idxNew, conNew, fkNew bytes.Buffer
+}
 
-	// View drops go before table changes (a view can block ALTER/DROP on its tables), creates after
-	var vwCreates, trgDel bytes.Buffer
-	generateTriggerDiff(dbsrc, dbdst, action, &trgDel, &trgb)
-	tabb.Write(trgDel.Bytes())
-	generateViewDiff(dbsrc, dbdst, action, &tabb, &vwCreates)
-	generateTableDiff(dbsrc, dbdst, action, &tabb, &mscb)
-	tabb.Write(vwCreates.Bytes())
-	generateStoreProcedureDiff(dbsrc, dbdst, action, &spcb)
-	generateSequenceDiff(dbsrc, dbdst, action, &seqb)
+func diffSchema(dbsrc, dbdst *pb2.Db, action *c.SchemaDiffAction) *diffParts {
+	p := &diffParts{}
+	// trigger drops go before functions are dropped or replaced; view drops before table changes (a view can block
+	// ALTER/DROP on its tables), view creates after
+	generateTriggerDiff(dbsrc, dbdst, action, &p.trgDel, &p.trg)
+	generateViewDiff(dbsrc, dbdst, action, &p.vwDel, &p.vwNew)
+	generateTableDiff(dbsrc, dbdst, action, p)
+	generateStoreProcedureDiff(dbsrc, dbdst, action, &p.spc)
+	generateSequenceDiff(dbsrc, dbdst, action, &p.seq)
+	return p
+}
 
-	if !reverseDiff {
-		if dbdst.Name == nil {
-			dbdst.Name = proto.String(*action.TargetDatabaseName)
-			dbb.WriteString(action.Db.Create(dbdst))
+// generateDiff writes the script that turns each pair's dst into its src; target is the database the script runs
+// on. Each phase is emitted for every schema before the next phase starts, so cross-schema views and foreign keys
+// see their dependencies. Returns the number of statements written.
+func generateDiff(pairs []schemaPair, target *pb2.Db, action *c.SchemaDiffAction, reverseDiff bool, txn bool) int {
+	var dbb, tail bytes.Buffer
+	multi := len(pairs) != 1 || len(target.Schemas) > 0 || pairs[0].srcMissing || pairs[0].dstMissing
+	ms, _ := action.Db.(c.MultiSchemaDb)
+
+	parts := make([]*diffParts, len(pairs))
+	for i, sp := range pairs {
+		parts[i] = diffSchema(sp.src, sp.dst, action)
+	}
+	order := schemaOrder(pairs)
+
+	if !multi {
+		dbdst := pairs[0].dst
+		if !reverseDiff {
+			if dbdst.Name == nil {
+				dbdst.Name = proto.String(*action.TargetDatabaseName)
+				dbb.WriteString(action.Db.Create(dbdst))
+			}
+			if dbdst.SchemaName == nil {
+				dbdst.SchemaName = proto.String(*action.TargetSchemaName)
+				dbb.WriteString(action.Db.Connect(dbdst))
+				dbb.WriteString(action.Db.CreateSchema(dbdst))
+			}
 		}
-		if dbdst.SchemaName == nil {
-			dbdst.SchemaName = proto.String(*action.TargetSchemaName)
-			dbb.WriteString(action.Db.Connect(dbdst))
-			dbb.WriteString(action.Db.CreateSchema(dbdst))
+	} else {
+		for _, i := range order {
+			if pairs[i].dstMissing {
+				dbb.WriteString(ms.CreateSchemaNamed(pairs[i].tgt))
+			}
+		}
+		for k := len(order) - 1; k >= 0; k-- {
+			if i := order[k]; pairs[i].srcMissing {
+				fmt.Fprintf(&tail, "\n-- sqldiffer: DESTRUCTIVE: drops schema %s", pairs[i].tgt)
+				tail.WriteString(ms.DropSchemaNamed(pairs[i].tgt))
+			}
 		}
 	}
+
+	cur := ""
+	// assemble one output section from the given phases, every schema in dependency order (reversed for drops)
+	section := func(phases ...func(*diffParts) (*bytes.Buffer, bool)) *bytes.Buffer {
+		var out bytes.Buffer
+		if !action.SingleDiffFile {
+			cur = "" // every file starts from its preface
+		}
+		for _, ph := range phases {
+			for k := range order {
+				i := order[k]
+				buf, drop := ph(parts[i])
+				if drop {
+					i = order[len(order)-1-k]
+					buf, _ = ph(parts[i])
+				}
+				if buf.Len() == 0 {
+					continue
+				}
+				if multi && cur != pairs[i].tgt {
+					cur = pairs[i].tgt
+					out.WriteString(ms.UseSchema(cur))
+				}
+				out.Write(buf.Bytes())
+			}
+		}
+		return &out
+	}
+	ph := func(f func(*diffParts) *bytes.Buffer, drop bool) func(*diffParts) (*bytes.Buffer, bool) {
+		return func(p *diffParts) (*bytes.Buffer, bool) { return f(p), drop }
+	}
+	seqb := section(ph(func(p *diffParts) *bytes.Buffer { return &p.seq }, false))
+	tabb := section(
+		ph(func(p *diffParts) *bytes.Buffer { return &p.trgDel }, true),
+		ph(func(p *diffParts) *bytes.Buffer { return &p.vwDel }, true),
+		ph(func(p *diffParts) *bytes.Buffer { return &p.fkDrop }, true),
+		ph(func(p *diffParts) *bytes.Buffer { return &p.conDrop }, true),
+		ph(func(p *diffParts) *bytes.Buffer { return &p.idxDrop }, true),
+		ph(func(p *diffParts) *bytes.Buffer { return &p.ren }, false),
+		ph(func(p *diffParts) *bytes.Buffer { return &p.tbl }, false),
+		ph(func(p *diffParts) *bytes.Buffer { return &p.vwNew }, false))
+	spcb := section(ph(func(p *diffParts) *bytes.Buffer { return &p.spc }, false))
+	trgb := section(ph(func(p *diffParts) *bytes.Buffer { return &p.trg }, false))
+	mscb := section(
+		ph(func(p *diffParts) *bytes.Buffer { return &p.idxNew }, false),
+		ph(func(p *diffParts) *bytes.Buffer { return &p.conNew }, false),
+		ph(func(p *diffParts) *bytes.Buffer { return &p.fkNew }, false))
+	mscb.Write(tail.Bytes())
 
 	// PostgreSQL DDL is transactional: a failure part-way leaves the target untouched
 	wrapTxn := txn && *action.TargetDatabaseType == "postgres"
@@ -269,7 +495,7 @@ func generateDiff(dbsrc *pb2.Db, dbdst *pb2.Db, target *pb2.Db, action *c.Schema
 		for _, f := range []struct {
 			name string
 			body *bytes.Buffer
-		}{{"_db", &dbb}, {"_seq", &seqb}, {"_tab", &tabb}, {"_spc", &spcb}, {"_trg", &trgb}, {"_msc", &mscb}} {
+		}{{"_db", &dbb}, {"_seq", seqb}, {"_tab", tabb}, {"_spc", spcb}, {"_trg", trgb}, {"_msc", mscb}} {
 			out, n := render(action.Db.Preface(target), f.body.Bytes())
 			total += n
 			if n == 0 && f.body.Len() == 0 {
@@ -288,6 +514,58 @@ func generateDiff(dbsrc *pb2.Db, dbdst *pb2.Db, target *pb2.Db, action *c.Schema
 		writeOut(*action.DiffFileName+sfx+".sql", bytes.NewBuffer(out), true)
 	}
 	return total
+}
+
+// schemaOrder returns pair indexes so that a schema comes after the schemas its views reference (by name otherwise)
+func schemaOrder(pairs []schemaPair) []int {
+	idx := make([]int, len(pairs))
+	for i := range idx {
+		idx[i] = i
+	}
+	sort.SliceStable(idx, func(a, b int) bool { return pairs[idx[a]].tgt < pairs[idx[b]].tgt })
+	if len(pairs) < 2 {
+		return idx
+	}
+	refs := make(map[int]map[int]bool)
+	for i := range pairs {
+		re := regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_$."` + "`" + `])("` + regexp.QuoteMeta(pairs[i].tgt) + `"|` + "`" +
+			regexp.QuoteMeta(pairs[i].tgt) + "`" + `|` + regexp.QuoteMeta(pairs[i].tgt) + `)\.`)
+		for j := range pairs {
+			if i == j {
+				continue
+			}
+			for _, d := range []*pb2.Db{pairs[j].src, pairs[j].dst} {
+				for _, v := range d.Views {
+					if re.MatchString(v.GetDefinition()) {
+						if refs[j] == nil {
+							refs[j] = make(map[int]bool)
+						}
+						refs[j][i] = true
+					}
+				}
+			}
+		}
+	}
+	state := make(map[int]int)
+	out := make([]int, 0, len(idx))
+	var visit func(i int)
+	visit = func(i int) {
+		if state[i] != 0 {
+			return
+		}
+		state[i] = 1
+		for _, j := range idx {
+			if refs[i][j] {
+				visit(j)
+			}
+		}
+		state[i] = 2
+		out = append(out, i)
+	}
+	for _, i := range idx {
+		visit(i)
+	}
+	return out
 }
 
 // writeOut replaces name with buf's contents; an empty buf just removes any stale file unless always is set
@@ -353,10 +631,10 @@ func renameOrNote(ren *bytes.Buffer, kind, table, from, to, stmt, mode string) b
 	return true
 }
 
-// generateTableDiff writes constraint/index drops (FKs first) then table changes to tabb, and
-// index creates then constraint creates (FKs last, after every key they may reference) to mscb
-func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction, tabb *bytes.Buffer, mscb *bytes.Buffer) {
-	var fkDrop, conDrop, idxDrop, ren, tbl, idxNew, conNew, fkNew bytes.Buffer
+// generateTableDiff writes constraint/index drops (FKs first), renames and table changes, and index creates then
+// constraint creates (FKs last, after every key they may reference) into their phases
+func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction, p *diffParts) {
+	fkDrop, conDrop, idxDrop, ren, tbl, idxNew, conNew, fkNew := &p.fkDrop, &p.conDrop, &p.idxDrop, &p.ren, &p.tbl, &p.idxNew, &p.conNew, &p.fkNew
 	dropCon := func(cn *pb2.Constraint) {
 		if isFK(cn) {
 			fkDrop.WriteString(action.Constraint.GenerateDel(cn, nil))
@@ -406,7 +684,7 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 					tbl.WriteString(action.Column.GenerateNew(csrc, nil))
 				} else if !c.ColumnEq(csrc, cdst) {
 					if *csrc.Type != *cdst.Type {
-						fmt.Fprintf(&tbl, "\n-- sqldiffer: column %s.%s changes type %s -> %s (may fail or truncate data)",
+						fmt.Fprintf(tbl, "\n-- sqldiffer: column %s.%s changes type %s -> %s (may fail or truncate data)",
 							*tsrc.Name, *csrc.Name, *cdst.Type, *csrc.Type)
 					}
 					tbl.WriteString(action.Column.GenerateUpd(csrc, cdst))
@@ -421,7 +699,7 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 					}
 				}
 				if csrc == nil {
-					fmt.Fprintf(&tbl, "\n-- sqldiffer: DESTRUCTIVE: drops column %s.%s and its data", *tdst.Name, *cdst.Name)
+					fmt.Fprintf(tbl, "\n-- sqldiffer: DESTRUCTIVE: drops column %s.%s and its data", *tdst.Name, *cdst.Name)
 					tbl.WriteString(action.Column.GenerateDel(cdst, nil))
 				}
 			}
@@ -469,7 +747,7 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 					if r, ok := action.Constraint.(c.ConstraintRenamer); ok {
 						stmt = r.GenerateRename(cdst, csrc)
 					}
-					if renameOrNote(&ren, "constraint", *tsrc.Name, *cdst.Name, *csrc.Name, stmt, action.Renames) {
+					if renameOrNote(ren, "constraint", *tsrc.Name, *cdst.Name, *csrc.Name, stmt, action.Renames) {
 						conPaired[j] = true
 						continue
 					}
@@ -528,7 +806,7 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 						stmt = r.GenerateRename(cdst, csrc)
 					}
 					idxPaired[j] = true
-					if renameOrNote(&ren, "index", *tsrc.Name, *cdst.Name, *csrc.Name, stmt, action.Renames) {
+					if renameOrNote(ren, "index", *tsrc.Name, *cdst.Name, *csrc.Name, stmt, action.Renames) {
 						continue
 					}
 					idxDrop.WriteString(action.Index.GenerateDel(cdst, nil))
@@ -552,15 +830,9 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 		}
 		if tsrc == nil {
 			// FKs from surviving tables into a dropped table must go before the DROP TABLE
-			fmt.Fprintf(&tbl, "\n-- sqldiffer: DESTRUCTIVE: drops table %s and all its data", *tdst.Name)
+			fmt.Fprintf(tbl, "\n-- sqldiffer: DESTRUCTIVE: drops table %s and all its data", *tdst.Name)
 			tbl.WriteString(action.Table.GenerateDel(tdst, nil))
 		}
-	}
-	for _, buf := range []*bytes.Buffer{&fkDrop, &conDrop, &idxDrop, &ren, &tbl} {
-		tabb.Write(buf.Bytes())
-	}
-	for _, buf := range []*bytes.Buffer{&idxNew, &conNew, &fkNew} {
-		mscb.Write(buf.Bytes())
 	}
 }
 

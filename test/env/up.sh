@@ -36,7 +36,7 @@ oracle)
     fi
     echo "export ORACLE_HOME=$oh LD_LIBRARY_PATH=$oh/lib"
   fi
-  echo "export ORAHOST=localhost ORAPORT=11521 ORASERVICE=FREEPDB1 ORASYSPW=orapass SQLPLUS='docker exec -i $name sqlplus -s'"
+  echo "export ORAHOST=localhost ORAPORT=11521 ORASERVICE=FREEPDB1 ORASYSPW=orapass ORASQLPLUSADDR=localhost:1521 SQLPLUS='docker exec -i $name sqlplus -s'"
   ;;
 sqlserver)
   docker run -d --name "$name" -p 11433:1433 -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD='Sqld1ffer!' mcr.microsoft.com/mssql/server:2022-latest >/dev/null

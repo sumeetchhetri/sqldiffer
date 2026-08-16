@@ -132,7 +132,8 @@ type SchemaDiffAction struct {
 	DiffOptions               *string
 	DuplicateProcNamesAllowed bool
 	StoreProcFiles            bool
-	Renames                   string // apply | report | ignore: objects that differ only by name
+	SchemaMap                 map[string]string // diff_gen --schema-map: source schema -> target schema
+	Renames                   string            // apply | report | ignore: objects that differ only by name
 	Db                        DbIntf
 	Table                     TableIntf
 	Column                    ColumnIntf
@@ -153,7 +154,7 @@ type SchemaDiffAction struct {
 }
 
 // FormatVersion - version of the schema file layout/extraction; bump whenever extraction output changes
-const FormatVersion = 2
+const FormatVersion = 3
 
 // DbTypeFromFlag - maps a -t flag value to the schema file database type
 func DbTypeFromFlag(t string) (pb2.Db_DbType, bool) {
@@ -200,6 +201,18 @@ func init() {
 		system_user table tablesample then to trailing true union unique user using variadic verbose when where window with`) {
 		pgReserved[w] = true
 	}
+}
+
+// MultiSchemaDb - optional dialect capability: extract and diff several schemas in one run (--schemas)
+type MultiSchemaDb interface {
+	// SchemaListQuery lists user schemas (system and extension-owned ones excluded)
+	SchemaListQuery() string
+	// ScopeTo points the extraction connection at one schema
+	ScopeTo(action *SchemaDiffAction, schema string)
+	// UseSchema switches the schema that following unqualified DDL applies to
+	UseSchema(name string) string
+	CreateSchemaNamed(name string) string
+	DropSchemaNamed(name string) string
 }
 
 // IndexRenamer - optional dialect capability: rename an index in place ("" = not supported)

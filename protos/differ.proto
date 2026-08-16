@@ -21,6 +21,9 @@ message Db
     optional string version = 9;
     // bumped whenever extraction output changes; diff_gen refuses to mix versions
     optional int32 formatVersion = 10;
+    // multi-schema files (--schemas=all|a,b): one entry per schema, each a complete single-schema Db;
+    // the top-level tables/views/... are then empty
+    repeated Db schemas = 11;
 }
 
 message Table

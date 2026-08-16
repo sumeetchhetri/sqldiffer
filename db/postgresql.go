@@ -70,3 +70,33 @@ func (db *PgDb) Connect(dbe *pb2.Db) string {
 func (db *PgDb) CreateSchema(dbe *pb2.Db) string {
 	return fmt.Sprintf("\nCREATE SCHEMA %s;\n", c.PgQuoteIdent(*dbe.SchemaName))
 }
+
+// SchemaListQuery - excludes system, temp/toast and extension-owned schemas
+func (db *PgDb) SchemaListQuery() string {
+	return `SELECT n.nspname FROM pg_namespace n
+		WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+		AND n.nspname NOT LIKE 'pg\_temp\_%' AND n.nspname NOT LIKE 'pg\_toast\_temp\_%'
+		AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_namespace'::regclass
+			AND d.objid = n.oid AND d.deptype = 'e')
+		ORDER BY 1`
+}
+
+// ScopeTo - every catalog query filters on current_schemas(false), i.e. the connection's search_path
+func (db *PgDb) ScopeTo(action *c.SchemaDiffAction, schema string) {
+	action.SchemaName = &schema
+}
+
+// UseSchema -
+func (db *PgDb) UseSchema(name string) string {
+	return fmt.Sprintf("\nSET search_path = %s, pg_catalog;\n", c.PgQuoteIdent(name))
+}
+
+// CreateSchemaNamed -
+func (db *PgDb) CreateSchemaNamed(name string) string {
+	return fmt.Sprintf("\nCREATE SCHEMA %s;\n", c.PgQuoteIdent(name))
+}
+
+// DropSchemaNamed - no CASCADE: anything sqldiffer did not drop makes this fail rather than vanish
+func (db *PgDb) DropSchemaNamed(name string) string {
+	return fmt.Sprintf("\nDROP SCHEMA %s;\n", c.PgQuoteIdent(name))
+}

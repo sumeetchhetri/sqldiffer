@@ -48,14 +48,15 @@ func (db *MysqlConstraint) CountQuery(context interface{}) string {
 	return ""
 }
 
-// Query - one row per constraint; check_constraints is joined by name only (MySQL 8 has no table_name there)
+// Query - one row per constraint; FKs into another database keep its name; check_constraints is joined by name only (MySQL 8 has no table_name there)
 func (db *MysqlConstraint) Query(context interface{}) string {
 	args := context.([]interface{})
 	return fmt.Sprintf("SELECT tc.table_name, tc.constraint_name,"+`
 		CASE tc.constraint_type
 			WHEN 'PRIMARY KEY' THEN CONCAT('PRIMARY KEY (', k.cols, ')')
 			WHEN 'UNIQUE' THEN CONCAT('UNIQUE (', k.cols, ')')
-			WHEN 'FOREIGN KEY' THEN CONCAT('FOREIGN KEY (', k.cols, ') REFERENCES `+"`"+`', k.rtab, '`+"`"+` (', k.rcols,
+			WHEN 'FOREIGN KEY' THEN CONCAT('FOREIGN KEY (', k.cols, ') REFERENCES ',
+				IF(k.rsch <> DATABASE(), CONCAT('`+"`"+`', k.rsch, '`+"`"+`.'), ''), '`+"`"+`', k.rtab, '`+"`"+` (', k.rcols,
 				') ON DELETE ', rc.delete_rule, ' ON UPDATE ', rc.update_rule)
 			WHEN 'CHECK' THEN CONCAT('CHECK (', cc.check_clause, ')')
 		END,
@@ -65,7 +66,7 @@ func (db *MysqlConstraint) Query(context interface{}) string {
 			SELECT table_name, constraint_name,
 				GROUP_CONCAT(CONCAT('`+"`"+`', column_name, '`+"`"+`') ORDER BY ordinal_position SEPARATOR ', ') cols,
 				GROUP_CONCAT(column_name ORDER BY ordinal_position) plain,
-				MAX(referenced_table_name) rtab,
+				MAX(referenced_table_name) rtab, MAX(referenced_table_schema) rsch,
 				GROUP_CONCAT(CONCAT('`+"`"+`', referenced_column_name, '`+"`"+`') ORDER BY ordinal_position SEPARATOR ', ') rcols,
 				GROUP_CONCAT(referenced_column_name ORDER BY ordinal_position) rplain
 			FROM information_schema.key_column_usage

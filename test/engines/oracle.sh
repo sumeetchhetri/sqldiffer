@@ -2,6 +2,7 @@
 # Oracle adapter for test/e2e.sh. Each "database" is a schema user in the PDB.
 # Env: ORAHOST ORAPORT ORASERVICE ORASYSPW (SYSTEM password), SQLPLUS (command prefix)
 # SQLPLUS defaults to the sqlplus inside the gvenzl/oracle-free container named "ora".
+# ORASQLPLUSADDR: host:port as seen by SQLPLUS (differs from ORAHOST:ORAPORT when sqlplus runs in the container).
 : "${ORAHOST:=localhost}" "${ORAPORT:=1521}" "${ORASERVICE:=FREEPDB1}" "${ORASYSPW:=orapass}"
 : "${SQLPLUS:=docker exec -i ora sqlplus -s}"
 export SQLDIFFER_PASSWORD=p
@@ -9,7 +10,7 @@ _sqlplus() { # user password < script ; prints output, fails on any SQL/SP2/PLS 
   local out rc=0
   out=$({ echo "WHENEVER SQLERROR EXIT FAILURE"; echo "WHENEVER OSERROR EXIT FAILURE"
           echo "SET FEEDBACK OFF ECHO OFF HEADING OFF PAGESIZE 0 LINESIZE 32767 LONG 1000000 LONGCHUNKSIZE 1000000 TRIMSPOOL ON"
-          cat; echo; echo "EXIT"; } | $SQLPLUS "$1/$2@$ORAHOST:$ORAPORT/$ORASERVICE") || rc=$?
+          cat; echo; echo "EXIT"; } | $SQLPLUS "$1/$2@${ORASQLPLUSADDR:-$ORAHOST:$ORAPORT}/$ORASERVICE") || rc=$?
   printf '%s\n' "$out"
   if [ $rc != 0 ] || grep -q "SP2-\|ORA-\|PLS-" <<<"$out"; then
     grep -B2 "SP2-\|ORA-\|PLS-" <<<"$out" >&2
