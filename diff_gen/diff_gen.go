@@ -15,6 +15,7 @@ import (
 
 	c "github.com/sumeetchhetri/sqldiffer/common"
 	db "github.com/sumeetchhetri/sqldiffer/db"
+	"github.com/sumeetchhetri/sqldiffer/pgext"
 	pb2 "github.com/sumeetchhetri/sqldiffer/protos"
 	sq "github.com/sumeetchhetri/sqldiffer/sequence"
 	sp "github.com/sumeetchhetri/sqldiffer/storedproc"
@@ -365,18 +366,26 @@ func checkSchemaFiles(dbsrc, dbdst *pb2.Db, action *c.SchemaDiffAction) {
 
 // diffParts - one schema's diff, split into the phases the script is assembled from
 type diffParts struct {
-	seq, trgDel, vwDel, fkDrop, conDrop, idxDrop, ren, tbl, vwNew, spc, trg, idxNew, conNew, fkNew bytes.Buffer
+	seq, trgDel, vwDel, fkDrop, conDrop, idxDrop, ren, tbl, tblPart, seqDrop, vwNew, spc, trg, idxNew, conNew, fkNew bytes.Buffer
+	pg                                                                                                               pgext.Out
+	// owner keys ("view:v", "function:f(integer)") of objects dropped and created again
+	recreated map[string]bool
 }
 
 func diffSchema(dbsrc, dbdst *pb2.Db, action *c.SchemaDiffAction) *diffParts {
-	p := &diffParts{}
+	p := &diffParts{recreated: make(map[string]bool)}
 	// trigger drops go before functions are dropped or replaced; view drops before table changes (a view can block
-	// ALTER/DROP on its tables), view creates after
+	// ALTER/DROP on its tables, including views on a column whose type changes), view creates after
 	generateTriggerDiff(dbsrc, dbdst, action, &p.trgDel, &p.trg)
-	generateViewDiff(dbsrc, dbdst, action, &p.vwDel, &p.vwNew)
+	for _, v := range generateViewDiff(dbsrc, dbdst, action, typeChangedTables(dbsrc, dbdst), &p.vwDel, &p.vwNew) {
+		p.recreated["view:"+v] = true
+	}
 	generateTableDiff(dbsrc, dbdst, action, p)
-	generateStoreProcedureDiff(dbsrc, dbdst, action, &p.spc)
-	generateSequenceDiff(dbsrc, dbdst, action, &p.seq)
+	generateStoreProcedureDiff(dbsrc, dbdst, action, &p.spc, p.recreated)
+	generateSequenceDiff(dbsrc, dbdst, action, &p.seq, &p.seqDrop)
+	if *action.TargetDatabaseType == "postgres" {
+		pgext.Diff(dbsrc, dbdst, p.recreated, &p.pg)
+	}
 	return p
 }
 
@@ -451,8 +460,11 @@ func generateDiff(pairs []schemaPair, target *pb2.Db, action *c.SchemaDiffAction
 	ph := func(f func(*diffParts) *bytes.Buffer, drop bool) func(*diffParts) (*bytes.Buffer, bool) {
 		return func(p *diffParts) (*bytes.Buffer, bool) { return f(p), drop }
 	}
-	seqb := section(ph(func(p *diffParts) *bytes.Buffer { return &p.seq }, false))
+	seqb := section(
+		ph(func(p *diffParts) *bytes.Buffer { return &p.pg.Pre }, false),
+		ph(func(p *diffParts) *bytes.Buffer { return &p.seq }, false))
 	tabb := section(
+		ph(func(p *diffParts) *bytes.Buffer { return &p.pg.EarlyDrop }, true),
 		ph(func(p *diffParts) *bytes.Buffer { return &p.trgDel }, true),
 		ph(func(p *diffParts) *bytes.Buffer { return &p.vwDel }, true),
 		ph(func(p *diffParts) *bytes.Buffer { return &p.fkDrop }, true),
@@ -460,13 +472,17 @@ func generateDiff(pairs []schemaPair, target *pb2.Db, action *c.SchemaDiffAction
 		ph(func(p *diffParts) *bytes.Buffer { return &p.idxDrop }, true),
 		ph(func(p *diffParts) *bytes.Buffer { return &p.ren }, false),
 		ph(func(p *diffParts) *bytes.Buffer { return &p.tbl }, false),
+		ph(func(p *diffParts) *bytes.Buffer { return &p.tblPart }, false),
+		ph(func(p *diffParts) *bytes.Buffer { return &p.seqDrop }, true),
 		ph(func(p *diffParts) *bytes.Buffer { return &p.vwNew }, false))
 	spcb := section(ph(func(p *diffParts) *bytes.Buffer { return &p.spc }, false))
 	trgb := section(ph(func(p *diffParts) *bytes.Buffer { return &p.trg }, false))
 	mscb := section(
 		ph(func(p *diffParts) *bytes.Buffer { return &p.idxNew }, false),
 		ph(func(p *diffParts) *bytes.Buffer { return &p.conNew }, false),
-		ph(func(p *diffParts) *bytes.Buffer { return &p.fkNew }, false))
+		ph(func(p *diffParts) *bytes.Buffer { return &p.fkNew }, false),
+		ph(func(p *diffParts) *bytes.Buffer { return &p.pg.Post }, false),
+		ph(func(p *diffParts) *bytes.Buffer { return &p.pg.LateDrop }, true))
 	mscb.Write(tail.Bytes())
 
 	// PostgreSQL DDL is transactional: a failure part-way leaves the target untouched
@@ -635,6 +651,9 @@ func renameOrNote(ren *bytes.Buffer, kind, table, from, to, stmt, mode string) b
 // constraint creates (FKs last, after every key they may reference) into their phases
 func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction, p *diffParts) {
 	fkDrop, conDrop, idxDrop, ren, tbl, idxNew, conNew, fkNew := &p.fkDrop, &p.conDrop, &p.idxDrop, &p.ren, &p.tbl, &p.idxNew, &p.conNew, &p.fkNew
+	partitioner, _ := action.Table.(c.Partitioner)
+	// partitions are created (or attached) after every plain table, parents before their own partitions
+	var newParts []*pb2.Table
 	dropCon := func(cn *pb2.Constraint) {
 		if isFK(cn) {
 			fkDrop.WriteString(action.Constraint.GenerateDel(cn, nil))
@@ -659,7 +678,11 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 		}
 		donem := make(map[string]bool)
 		if tdst == nil {
-			tbl.WriteString(action.Table.GenerateNew(tsrc, nil))
+			if tsrc.GetPartitionOf() != "" {
+				newParts = append(newParts, tsrc)
+			} else {
+				tbl.WriteString(action.Table.GenerateNew(tsrc, nil))
+			}
 			for _, csrc := range tsrc.Indexes {
 				idxNew.WriteString(action.Index.GenerateNew(csrc, nil))
 			}
@@ -672,7 +695,24 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 				}
 			}
 		} else if !c.TableEq(tsrc, tdst) {
+			if partitioner != nil && (tsrc.GetPartitionOf() != tdst.GetPartitionOf() || tsrc.GetPartitionBound() != tdst.GetPartitionBound()) {
+				if tdst.GetPartitionOf() != "" {
+					tbl.WriteString(partitioner.GenerateDetach(tdst))
+				}
+				if tsrc.GetPartitionOf() != "" {
+					p.tblPart.WriteString(partitioner.GenerateAttach(tsrc))
+				}
+			}
+			if tsrc.GetPartitionKey() != tdst.GetPartitionKey() {
+				fmt.Fprintf(tbl, "\n-- sqldiffer: partitioning of %s changes (%q -> %q); not altered, recreate the table to apply\n",
+					*tsrc.Name, tdst.GetPartitionKey(), tsrc.GetPartitionKey())
+			}
+			// a partition's columns follow its parent
+			partition := tsrc.GetPartitionOf() != "" || tdst.GetPartitionOf() != ""
 			for _, csrc := range tsrc.Columns {
+				if partition {
+					break
+				}
 				var cdst *pb2.Column
 				for _, tmp := range tdst.Columns {
 					if *csrc.Name == *tmp.Name {
@@ -698,7 +738,7 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 						break
 					}
 				}
-				if csrc == nil {
+				if csrc == nil && !partition {
 					fmt.Fprintf(tbl, "\n-- sqldiffer: DESTRUCTIVE: drops column %s.%s and its data", *tdst.Name, *cdst.Name)
 					tbl.WriteString(action.Column.GenerateDel(cdst, nil))
 				}
@@ -820,6 +860,32 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 			}
 		}
 	}
+	depth := func(t *pb2.Table) int {
+		n := 0
+		for seen := map[string]bool{}; t != nil && t.GetPartitionOf() != "" && !seen[t.GetName()]; n++ {
+			seen[t.GetName()] = true
+			var parent *pb2.Table
+			for _, o := range dbsrc.Tables {
+				if o.GetName() == t.GetPartitionOf() {
+					parent = o
+				}
+			}
+			t = parent
+		}
+		return n
+	}
+	sort.SliceStable(newParts, func(i, j int) bool { return depth(newParts[i]) < depth(newParts[j]) })
+	for _, t := range newParts {
+		p.tblPart.WriteString(action.Table.GenerateNew(t, nil))
+	}
+	srcNames := make(map[string]bool)
+	for _, t := range dbsrc.Tables {
+		srcNames[t.GetName()] = true
+	}
+	dstNames := make(map[string]bool)
+	for _, t := range dbdst.Tables {
+		dstNames[t.GetName()] = true
+	}
 	for _, tdst := range dbdst.Tables {
 		var tsrc *pb2.Table
 		for _, tmpb := range dbsrc.Tables {
@@ -827,6 +893,9 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 				tsrc = tmpb
 				break
 			}
+		}
+		if parent := tdst.GetPartitionOf(); tsrc == nil && parent != "" && dstNames[parent] && !srcNames[parent] {
+			continue // dropped with its parent
 		}
 		if tsrc == nil {
 			// FKs from surviving tables into a dropped table must go before the DROP TABLE
@@ -836,7 +905,8 @@ func generateTableDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction,
 	}
 }
 
-func generateStoreProcedureDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction, spcb *bytes.Buffer) {
+func generateStoreProcedureDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction, spcb *bytes.Buffer, recreated map[string]bool) {
+	replacer, _ := action.StoredProcedure.(c.ProcReplacer)
 	//procVisited := make(map[string]bool)
 	for _, psrc := range dbsrc.StoredProcs {
 		var pdst *pb2.StoredProcedure
@@ -858,7 +928,10 @@ func generateStoreProcedureDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDi
 		if pdst == nil {
 			spcb.WriteString(action.StoredProcedure.GenerateNew(psrc, nil))
 		} else if !c.StoredProcedureEq(psrc, pdst) {
-			spcb.WriteString(action.StoredProcedure.GenerateDel(pdst, nil))
+			if replacer == nil || !replacer.CanReplace(psrc, pdst) {
+				spcb.WriteString(action.StoredProcedure.GenerateDel(pdst, nil))
+				recreated["function:"+pgext.FunctionSig(pdst)] = true
+			}
 			spcb.WriteString(action.StoredProcedure.GenerateNew(psrc, nil))
 		}
 	}
@@ -876,7 +949,15 @@ func generateStoreProcedureDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDi
 	}
 }
 
-func generateSequenceDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction, seqb *bytes.Buffer) {
+// generateSequenceDiff - drops go to seqDrop, after table changes: a column default may still use the sequence
+func generateSequenceDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction, seqb, seqDrop *bytes.Buffer) {
+	// PostgreSQL OWNED BY: the sequence goes away with its column
+	srcCols := make(map[string]bool)
+	for _, t := range dbsrc.Tables {
+		for _, col := range t.Columns {
+			srcCols[c.PgQuoteIdent(t.GetName())+"."+c.PgQuoteIdent(col.GetName())] = true
+		}
+	}
 	for _, ssrc := range dbsrc.Sequences {
 		var sdst *pb2.Sequence
 		for _, tmpb := range dbdst.Sequences {
@@ -900,9 +981,9 @@ func generateSequenceDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffActi
 				break
 			}
 		}
-		if tsrc == nil {
-			fmt.Fprintf(seqb, "\n-- sqldiffer: DESTRUCTIVE: drops sequence %s (its current value is lost)", *tdst.Name)
-			seqb.WriteString(action.Sequence.GenerateDel(tdst, nil))
+		if tsrc == nil && (tdst.GetOwnedBy() == "" || srcCols[tdst.GetOwnedBy()]) {
+			fmt.Fprintf(seqDrop, "\n-- sqldiffer: DESTRUCTIVE: drops sequence %s (its current value is lost)", *tdst.Name)
+			seqDrop.WriteString(action.Sequence.GenerateDel(tdst, nil))
 		}
 	}
 }
@@ -1001,7 +1082,8 @@ func topoViews(views []*pb2.View, deps map[string][]string) []*pb2.View {
 	return out
 }
 
-func generateViewDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction, drops *bytes.Buffer, creates *bytes.Buffer) {
+// generateViewDiff - views on a table in force are recreated too; returns the names of views dropped and created again
+func generateViewDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction, force map[string]bool, drops *bytes.Buffer, creates *bytes.Buffer) []string {
 	srcByName := make(map[string]*pb2.View)
 	for _, v := range dbsrc.Views {
 		srcByName[*v.Name] = v
@@ -1025,6 +1107,18 @@ func generateViewDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction, 
 	for n := range dstByName {
 		if _, ok := srcByName[n]; !ok {
 			delSet[n] = true
+		}
+	}
+
+	for t := range force {
+		re := nameRef(t)
+		for n, v := range dstByName {
+			if !delSet[n] && re.MatchString(v.GetDefinition()) {
+				delSet[n] = true
+				if _, ok := srcByName[n]; ok {
+					addSet[n] = true
+				}
+			}
 		}
 	}
 
@@ -1065,4 +1159,39 @@ func generateViewDiff(dbsrc *pb2.Db, dbdst *pb2.Db, action *c.SchemaDiffAction, 
 	for _, v := range topoViews(addViews, viewDeps(dbsrc.Views)) {
 		creates.WriteString(action.View.GenerateNew(v, nil))
 	}
+	var recreated []string
+	for n := range delSet {
+		if addSet[n] {
+			recreated = append(recreated, n)
+		}
+	}
+	return recreated
+}
+
+// typeChangedTables - tables present on both sides with a column whose type changes
+func typeChangedTables(dbsrc, dbdst *pb2.Db) map[string]bool {
+	out := make(map[string]bool)
+	dst := make(map[string]*pb2.Table)
+	for _, t := range dbdst.Tables {
+		dst[t.GetName()] = t
+	}
+	for _, ts := range dbsrc.Tables {
+		td := dst[ts.GetName()]
+		if td == nil {
+			continue
+		}
+		for _, cs := range ts.Columns {
+			for _, cd := range td.Columns {
+				if cs.GetName() == cd.GetName() && cs.GetType() != cd.GetType() {
+					out[ts.GetName()] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+// nameRef matches name as a whole (optionally quoted) identifier
+func nameRef(name string) *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_$])["` + "`" + `]?` + regexp.QuoteMeta(name) + `["` + "`" + `]?([^A-Za-z0-9_$]|$)`)
 }

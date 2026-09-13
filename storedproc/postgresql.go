@@ -4,6 +4,7 @@ import (
 	"bytes"
 	sql "database/sql"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -42,42 +43,32 @@ func (db *PgStoredProcedure) GenerateDel(sp *pb2.StoredProcedure, context interf
 	return b.String()
 }
 
-//Query -
+//Query - routines that are not extension members (name patterns would also hide user routines such as status_*)
 func (db *PgStoredProcedure) Query(context interface{}) string {
 	args := context.([]interface{})
 	dbvers, _ := strconv.Atoi(args[1].(string))
-	if dbvers < 110000 {
-		return `SELECT DISTINCT quote_ident(p.proname) as function, pg_get_functiondef(p.oid),
-				'CREATE OR REPLACE FUNCTION ' || p.proname  || '(' || pg_catalog.pg_get_function_arguments(p.oid) || ');\',
-				'DROP FUNCTION ' || p.oid::regprocedure, pronargs 
-				FROM pg_catalog.pg_proc p 
-				JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace  
-				WHERE n.nspname = ANY (current_schemas(false)) 
-				and p.proname not like 'pgpool_%' 
-				and p.proname not like 'pcp_%' 
-				and p.proname not like 'dblink%' 
-				and p.proname not like 'uuid_%' 
-				and p.proname not like 'pg%' 
-				and p.proname not like 'st_%' 
-				and p.proname not like '_st_%' 
-				and p.proname not like 'postgis_%' 
-				and not p.proisagg and not p.proiswindow;`
-	} else {
-		return `SELECT DISTINCT quote_ident(p.proname) as function, pg_get_functiondef(p.oid),
-				'CREATE OR REPLACE FUNCTION ' || p.proname  || '(' || pg_catalog.pg_get_function_arguments(p.oid) || ');\',
-				'DROP FUNCTION ' || p.oid::regprocedure, pronargs 
-				FROM pg_catalog.pg_proc p 
-				JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace  
-				left outer join pg_catalog.pg_depend d ON d.objid = p.oid AND d.deptype = 'e'
-				WHERE n.nspname = ANY (current_schemas(false)) 
-				and p.proname not like 'pgpool_%' 
-				and p.proname not like 'pcp_%' 
-				and p.proname not like 'dblink%' 
-				and p.proname not like 'uuid_%' 
-				and p.proname not like 'pg%' 
-				AND d.objid IS NULL
-				AND p.prokind = 'f';`
+	kind, drop := "not p.proisagg and not p.proiswindow", "'DROP FUNCTION '"
+	if dbvers >= 110000 {
+		kind, drop = "p.prokind IN ('f', 'p')", "CASE p.prokind WHEN 'p' THEN 'DROP PROCEDURE ' ELSE 'DROP FUNCTION ' END"
 	}
+	return `SELECT DISTINCT quote_ident(p.proname) as function, pg_get_functiondef(p.oid),
+				'CREATE OR REPLACE FUNCTION ' || p.proname  || '(' || pg_catalog.pg_get_function_arguments(p.oid) || ');\',
+				` + drop + ` || p.oid::regprocedure, pronargs
+				FROM pg_catalog.pg_proc p
+				JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+				left outer join pg_catalog.pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e'
+				WHERE n.nspname = ANY (current_schemas(false))
+				AND d.objid IS NULL
+				AND ` + kind + `;`
+}
+
+var pgReturns = regexp.MustCompile(`(?m)^ RETURNS .*$`)
+
+// CanReplace - CREATE OR REPLACE keeps dependent views/triggers; it cannot change the kind, argument names,
+// defaults or the result type
+func (db *PgStoredProcedure) CanReplace(src, dst *pb2.StoredProcedure) bool {
+	return src.GetDeclaration() == dst.GetDeclaration() && src.GetDropDeclaration() == dst.GetDropDeclaration() &&
+		pgReturns.FindString(src.GetDefinition()) == pgReturns.FindString(dst.GetDefinition())
 }
 
 //FromResult -

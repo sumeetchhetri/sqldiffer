@@ -16,11 +16,14 @@ type PgView struct {
 //GenerateNew -
 func (db *PgView) GenerateNew(vw *pb2.View, context interface{}) string {
 	var b bytes.Buffer
-	b.WriteString("\nCREATE VIEW ")
+	b.WriteString("\nCREATE " + pgViewKind(vw) + " ")
 	b.WriteString(c.PgQuoteIdent(*vw.Name))
 	b.WriteString(" AS ")
 	b.WriteString(*vw.Definition)
 	b.WriteString("\n")
+	for _, in := range vw.Indexes {
+		b.WriteString(in.GetDefinition() + ";\n")
+	}
 	return b.String()
 }
 
@@ -35,10 +38,17 @@ func (db *PgView) GenerateUpd(vw *pb2.View, context interface{}) string {
 //GenerateDel -
 func (db *PgView) GenerateDel(vw *pb2.View, context interface{}) string {
 	var b bytes.Buffer
-	b.WriteString("\nDROP VIEW ")
+	b.WriteString("\nDROP " + pgViewKind(vw) + " ")
 	b.WriteString(c.PgQuoteIdent(*vw.Name))
 	b.WriteString(";\n")
 	return b.String()
+}
+
+func pgViewKind(vw *pb2.View) string {
+	if vw.GetType() == "MATERIALIZED" {
+		return "MATERIALIZED VIEW"
+	}
+	return "VIEW"
 }
 
 //Query -

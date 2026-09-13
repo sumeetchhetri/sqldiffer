@@ -32,6 +32,7 @@ func (db *PgColumn) GenerateNew(co *pb2.Column, context interface{}) string {
 	if co.GetNotnull() {
 		b.WriteString(" NOT NULL")
 	}
+	b.WriteString(c.PgColumnGenClause(co))
 	b.WriteString(";\n")
 	return b.String()
 }
@@ -44,6 +45,18 @@ func (db *PgColumn) GenerateUpd(co *pb2.Column, context interface{}) string {
 		return ""
 	}
 	pfx := "\nALTER TABLE " + c.PgQuoteIdent(*co.TableName) + " ALTER COLUMN " + c.PgQuoteIdent(*co.Name)
+	if co.GetGenerated() != dstcol.GetGenerated() {
+		if co.GetGenerated() == "" {
+			// keeps the computed values as ordinary data
+			b.WriteString(pfx + " DROP EXPRESSION;\n")
+		} else {
+			// a generation expression cannot be added or changed in place: the column is rebuilt
+			return db.GenerateDel(dstcol, nil) + db.GenerateNew(co, nil)
+		}
+	}
+	if dstcol.GetIdentity() != "" && co.GetIdentity() == "" {
+		b.WriteString(pfx + " DROP IDENTITY;\n")
+	}
 	if *dstcol.Type != *co.Type {
 		b.WriteString(pfx + " TYPE " + *co.Type + " USING " + c.PgQuoteIdent(*co.Name) + "::" + *co.Type + ";\n")
 	}
@@ -62,6 +75,11 @@ func (db *PgColumn) GenerateUpd(co *pb2.Column, context interface{}) string {
 		} else {
 			b.WriteString(pfx + " DROP NOT NULL;\n")
 		}
+	}
+	if co.GetIdentity() != "" && dstcol.GetIdentity() == "" {
+		b.WriteString(pfx + " ADD GENERATED " + co.GetIdentity() + " AS IDENTITY;\n")
+	} else if co.GetIdentity() != "" && co.GetIdentity() != dstcol.GetIdentity() {
+		b.WriteString(pfx + " SET GENERATED " + co.GetIdentity() + ";\n")
 	}
 	return b.String()
 }
@@ -97,8 +115,10 @@ func (db *PgColumn) Query(context interface{}) string {
 			column_default   AS default_value, 
 			table_name, 0
 		FROM   information_schema.columns col
+		JOIN   pg_catalog.pg_namespace cn ON cn.nspname = col.table_schema
+		JOIN   pg_catalog.pg_class cc ON cc.relnamespace = cn.oid AND cc.relname = col.table_name
 		JOIN   pg_catalog.pg_attribute a
-		       ON a.attrelid = (quote_ident(col.table_schema) || '.' || quote_ident(col.table_name))::regclass
+		       ON a.attrelid = cc.oid
 		      AND a.attname = col.column_name
 		WHERE  table_schema = ANY ( current_schemas(false) ) 
 		ORDER  BY table_name, ordinal_position limit %d offset %d`, args[1].(int), args[0].(int))

@@ -20,6 +20,14 @@ func (db *PgTable) GenerateNew(tb *pb2.Table, context interface{}) string {
 	var b strings.Builder
 	b.WriteString("\nCREATE TABLE ")
 	b.WriteString(c.PgQuoteIdent(*tb.Name))
+	if tb.GetPartitionOf() != "" {
+		b.WriteString(" PARTITION OF " + tb.GetPartitionOf() + " " + tb.GetPartitionBound())
+		if tb.GetPartitionKey() != "" {
+			b.WriteString(" PARTITION BY " + tb.GetPartitionKey())
+		}
+		b.WriteString(";\n")
+		return b.String()
+	}
 	b.WriteString("(")
 	for i, co := range tb.Columns {
 		if i > 0 {
@@ -36,9 +44,24 @@ func (db *PgTable) GenerateNew(tb *pb2.Table, context interface{}) string {
 			b.WriteString(" DEFAULT ")
 			b.WriteString(*co.DefVal)
 		}
+		b.WriteString(c.PgColumnGenClause(co))
 	}
-	b.WriteString("\n);\n")
+	b.WriteString("\n)")
+	if tb.GetPartitionKey() != "" {
+		b.WriteString(" PARTITION BY " + tb.GetPartitionKey())
+	}
+	b.WriteString(";\n")
 	return b.String()
+}
+
+// GenerateAttach -
+func (db *PgTable) GenerateAttach(tb *pb2.Table) string {
+	return "\nALTER TABLE " + tb.GetPartitionOf() + " ATTACH PARTITION " + c.PgQuoteIdent(tb.GetName()) + " " + tb.GetPartitionBound() + ";\n"
+}
+
+// GenerateDetach -
+func (db *PgTable) GenerateDetach(tb *pb2.Table) string {
+	return "\nALTER TABLE " + tb.GetPartitionOf() + " DETACH PARTITION " + c.PgQuoteIdent(tb.GetName()) + ";\n"
 }
 
 //GenerateUpd -
@@ -57,7 +80,10 @@ func (db *PgTable) GenerateDel(tb *pb2.Table, context interface{}) string {
 
 //Query -
 func (db *PgTable) Query(context interface{}) string {
-	return "SELECT table_name,'N' FROM information_schema.tables WHERE table_schema = ANY (current_schemas(false)) AND table_type='BASE TABLE'"
+	return `SELECT table_name,'N' FROM information_schema.tables WHERE table_schema = ANY (current_schemas(false)) AND table_type='BASE TABLE'
+		AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d JOIN pg_catalog.pg_class c ON c.oid = d.objid
+			JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+			WHERE d.classid = 'pg_class'::regclass AND d.deptype = 'e' AND n.nspname = table_schema AND c.relname = table_name)`
 }
 
 //FromResult -

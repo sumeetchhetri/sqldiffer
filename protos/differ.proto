@@ -24,6 +24,21 @@ message Db
     // multi-schema files (--schemas=all|a,b): one entry per schema, each a complete single-schema Db;
     // the top-level tables/views/... are then empty
     repeated Db schemas = 11;
+    // dialect-specific objects without a message of their own (PostgreSQL: extension, type, comment, policy, rls)
+    repeated DbObject objects = 12;
+}
+
+message DbObject
+{
+    required string kind = 1;
+    // unique within kind
+    required string name = 2;
+    required string create = 3;
+    optional string drop = 4;
+    // "table:<name>", "view:<name>", ...: the object that owns this one (dropping the owner drops it)
+    optional string owner = 5;
+    // kind-specific detail, e.g. enum labels one per line
+    optional string detail = 6;
 }
 
 message Table
@@ -34,6 +49,12 @@ message Table
     repeated Index indexes = 4;
     repeated Constraint constraints = 5;
 	optional bool isTemp = 6 [default = false];
+    // PostgreSQL declarative partitioning: PARTITION BY clause of a partitioned table;
+    // parent and bound ("FOR VALUES ..." or "DEFAULT") of a partition (whose columns, inherited
+    // indexes, constraints and triggers are not extracted - they follow the parent)
+    optional string partitionKey = 7;
+    optional string partitionOf = 8;
+    optional string partitionBound = 9;
 }
 
 message Column
@@ -47,6 +68,9 @@ message Column
     optional int64 scale = 7;
     optional string defVal = 8;
     required string tableName = 9;
+    // PostgreSQL: identity ("ALWAYS" | "BY DEFAULT") and stored generated column expression
+    optional string identity = 10;
+    optional string generated = 11;
 }
 
 message Trigger
@@ -108,6 +132,8 @@ message View
     optional string type = 2;
     required string definition = 3;
     optional int32 weight = 4 [default = 0];
+    // PostgreSQL materialized views (type "MATERIALIZED")
+    repeated Index indexes = 5;
 }
 
 message Sequence
@@ -121,4 +147,6 @@ message Sequence
     optional string cache = 7;
     optional string order = 8;
     optional string type = 9;
+    // PostgreSQL OWNED BY table.column
+    optional string ownedBy = 10;
 }

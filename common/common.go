@@ -154,7 +154,7 @@ type SchemaDiffAction struct {
 }
 
 // FormatVersion - version of the schema file layout/extraction; bump whenever extraction output changes
-const FormatVersion = 3
+const FormatVersion = 4
 
 // DbTypeFromFlag - maps a -t flag value to the schema file database type
 func DbTypeFromFlag(t string) (pb2.Db_DbType, bool) {
@@ -215,6 +215,17 @@ type MultiSchemaDb interface {
 	DropSchemaNamed(name string) string
 }
 
+// ProcReplacer - optional dialect capability: a changed routine can be replaced in place (no drop)
+type ProcReplacer interface {
+	CanReplace(src, dst *pb2.StoredProcedure) bool
+}
+
+// Partitioner - optional dialect capability: declarative partitioning (Table.PartitionOf/PartitionBound)
+type Partitioner interface {
+	GenerateAttach(tbl *pb2.Table) string
+	GenerateDetach(tbl *pb2.Table) string
+}
+
 // IndexRenamer - optional dialect capability: rename an index in place ("" = not supported)
 type IndexRenamer interface {
 	GenerateRename(from, to *pb2.Index) string
@@ -271,6 +282,22 @@ func MyQuoteIdent(name string) string {
 	return "`" + strings.ReplaceAll(name, "`", "``") + "`"
 }
 
+// PgColumnGenClause - " GENERATED ..." for PostgreSQL identity and stored generated columns
+func PgColumnGenClause(co *pb2.Column) string {
+	if co.GetGenerated() != "" {
+		return " GENERATED ALWAYS AS (" + co.GetGenerated() + ") STORED"
+	}
+	if co.GetIdentity() != "" {
+		return " GENERATED " + co.GetIdentity() + " AS IDENTITY"
+	}
+	return ""
+}
+
+// PgLit - PostgreSQL string literal
+func PgLit(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
 // PgQuoteIdent - quotes a PostgreSQL identifier unless it is a plain lowercase, non-reserved name
 func PgQuoteIdent(name string) string {
 	if pgPlainIdent.MatchString(name) && !pgReserved[name] {
@@ -293,7 +320,8 @@ func ColumnEq(t1, t2 *pb2.Column) bool {
 		return false
 	}
 	if *t1.Name != *t2.Name || *t1.Type != *t2.Type || (t1.DefVal != nil && t2.DefVal != nil && *t1.DefVal != *t2.DefVal) ||
-		*t1.TableName != *t2.TableName || t1.GetNotnull() != t2.GetNotnull() {
+		*t1.TableName != *t2.TableName || t1.GetNotnull() != t2.GetNotnull() ||
+		t1.GetIdentity() != t2.GetIdentity() || t1.GetGenerated() != t2.GetGenerated() {
 		return false
 	}
 	return true
@@ -398,8 +426,20 @@ func ViewEq(t1, t2 *pb2.View) bool {
 		return false
 	}
 	if *t1.Name != *t2.Name || (t1.Type != nil && t2.Type != nil && *t1.Type != *t2.Type) ||
-		!StringEqualsIgnSpace(*t1.Definition, *t2.Definition) {
+		!StringEqualsIgnSpace(*t1.Definition, *t2.Definition) || len(t1.Indexes) != len(t2.Indexes) {
 		return false
+	}
+	for _, i1 := range t1.Indexes {
+		fl := false
+		for _, i2 := range t2.Indexes {
+			if i1.GetName() == i2.GetName() && IndexEq(i1, i2) {
+				fl = true
+				break
+			}
+		}
+		if !fl {
+			return false
+		}
 	}
 	return true
 }
@@ -480,7 +520,9 @@ func TableEq(t1, t2 *pb2.Table) bool {
 		(t1.Indexes != nil && t2.Indexes == nil) || (t1.Constraints != nil && t2.Constraints == nil) {
 		return false
 	}
-	if *t1.Name != *t2.Name || (t1.IsTemp != nil && t2.IsTemp != nil && *t1.IsTemp != *t2.IsTemp) {
+	if *t1.Name != *t2.Name || (t1.IsTemp != nil && t2.IsTemp != nil && *t1.IsTemp != *t2.IsTemp) ||
+		t1.GetPartitionKey() != t2.GetPartitionKey() || t1.GetPartitionOf() != t2.GetPartitionOf() ||
+		t1.GetPartitionBound() != t2.GetPartitionBound() {
 		return false
 	}
 	// containment below is one-directional; equal sizes make it a set comparison
@@ -870,12 +912,11 @@ func GetProcedureFromRow(rows *sql.Rows, context interface{}) *pb2.StoredProcedu
 
 	tmp := *sp.Definition
 	utmp := strings.ToUpper(tmp)
-	if strings.Index(utmp, "CREATE OR REPLACE FUNCTION "+strings.ToUpper(schemaName)+".") == 0 {
-		eprf := "CREATE OR REPLACE FUNCTION " + strings.ToUpper(schemaName) + "."
-		tmp = "CREATE OR REPLACE FUNCTION " + tmp[len(eprf):]
-	} else if strings.Index(utmp, "CREATE FUNCTION "+strings.ToUpper(schemaName)+".") == 0 {
-		eprf := "CREATE FUNCTION " + strings.ToUpper(schemaName) + "."
-		tmp = "CREATE FUNCTION " + tmp[len(eprf):]
+	for _, kw := range []string{"CREATE OR REPLACE FUNCTION ", "CREATE FUNCTION ", "CREATE OR REPLACE PROCEDURE ", "CREATE PROCEDURE "} {
+		if strings.Index(utmp, kw+strings.ToUpper(schemaName)+".") == 0 {
+			tmp = kw + tmp[len(kw+schemaName+"."):]
+			break
+		}
 	}
 	*sp.Definition = tmp //strings.Replace(tmp, "\r\n", "\n", -1)
 	return &sp

@@ -119,7 +119,9 @@ func (db *PgSequence) Query(context interface{}) string {
 		NULL, 
 		NULL 
 	FROM information_schema.sequences i
-	inner join pg_sequence p on p.seqrelid = (quote_ident(i.sequence_schema) || '.' || quote_ident(i.sequence_name))::regclass
+	inner join pg_namespace sn on sn.nspname = i.sequence_schema
+	inner join pg_class sc on sc.relnamespace = sn.oid and sc.relname = i.sequence_name
+	inner join pg_sequence p on p.seqrelid = sc.oid
 	WHERE i.sequence_schema = ANY (current_schemas(false))`
 }
 

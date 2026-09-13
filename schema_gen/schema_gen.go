@@ -16,6 +16,7 @@ import (
 
 	c "github.com/sumeetchhetri/sqldiffer/common"
 	db "github.com/sumeetchhetri/sqldiffer/db"
+	"github.com/sumeetchhetri/sqldiffer/pgext"
 	pb2 "github.com/sumeetchhetri/sqldiffer/protos"
 	sq "github.com/sumeetchhetri/sqldiffer/sequence"
 	sp "github.com/sumeetchhetri/sqldiffer/storedproc"
@@ -277,6 +278,12 @@ func generateSchema(action *c.SchemaDiffAction) *pb2.Db {
 	<-ch
 
 	mergeTriggersIndexesWithTables(&tdb, action)
+	if *action.DatabaseType == "postgres" {
+		conn := getConn(action)
+		vers, _ := strconv.Atoi(tdb.GetVersion())
+		pgext.Extract(conn, &tdb, action.Indexes, vers)
+		conn.Close()
+	}
 
 	//Change the type to oracle as goracle is only needed for sql
 	//driver connection, the value that is persisted is always oracle
