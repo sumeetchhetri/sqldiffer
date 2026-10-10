@@ -38,13 +38,8 @@ func (db *PgIndex) GenerateDel(in *pb2.Index, context interface{}) string {
 	return b.String()
 }
 
-// CountQuery -
-func (db *PgIndex) CountQuery(context interface{}) string {
-	return ""
-}
-
 // Query -
-func (db *PgIndex) Query(context interface{}) string {
+func (db *PgIndex) Query(q *c.QueryCtx) string {
 	return `SELECT t.relname, ic.relname, pg_get_indexdef(ix.indexrelid), '', '', ''
 		FROM pg_catalog.pg_index ix
 		JOIN pg_catalog.pg_class ic ON ic.oid = ix.indexrelid
@@ -57,8 +52,8 @@ func (db *PgIndex) Query(context interface{}) string {
 }
 
 // FromResult -
-func (db *PgIndex) FromResult(rows *sql.Rows, context interface{}) *pb2.Index {
-	return c.GetIndexFromRow(rows, context)
+func (db *PgIndex) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.Index {
+	return c.GetIndexFromRow(rows, r)
 }
 
 // GenerateRename -

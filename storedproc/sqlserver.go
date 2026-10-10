@@ -29,7 +29,7 @@ func (db *SqlsStoredProcedure) GenerateDel(sp *pb2.StoredProcedure, context inte
 }
 
 // Query - scalar/table functions and procedures (procedures were previously not extracted)
-func (db *SqlsStoredProcedure) Query(context interface{}) string {
+func (db *SqlsStoredProcedure) Query(q *c.QueryCtx) string {
 	return `SELECT o.name, m.definition, '',
 		'DROP ' + CASE WHEN o.type = 'P' THEN 'PROCEDURE' ELSE 'FUNCTION' END + ' ' + QUOTENAME(o.name), 0
 		FROM sys.objects o
@@ -39,12 +39,12 @@ func (db *SqlsStoredProcedure) Query(context interface{}) string {
 }
 
 // FromResult -
-func (db *SqlsStoredProcedure) FromResult(rows *sql.Rows, context interface{}) *pb2.StoredProcedure {
-	return c.GetProcedureFromRow(rows, context)
+func (db *SqlsStoredProcedure) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.StoredProcedure {
+	return c.GetProcedureFromRow(rows, r)
 }
 
 // DefineQuery -
-func (db *SqlsStoredProcedure) DefineQuery(context interface{}) string {
+func (db *SqlsStoredProcedure) DefineQuery(q *c.QueryCtx) string {
 	return ""
 }
 

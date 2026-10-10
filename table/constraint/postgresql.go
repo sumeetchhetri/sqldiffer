@@ -3,7 +3,6 @@ package constraint
 import (
 	"bytes"
 	sql "database/sql"
-	"fmt"
 
 	c "github.com/sumeetchhetri/sqldiffer/common"
 
@@ -48,15 +47,9 @@ func (db *PgConstraint) GenerateDel(cn *pb2.Constraint, context interface{}) str
 	return b.String()
 }
 
-// CountQuery -
-func (db *PgConstraint) CountQuery(context interface{}) string {
-	return ""
-}
-
 // Query -
-func (db *PgConstraint) Query(context interface{}) string {
-	args := context.([]interface{})
-	return fmt.Sprintf(`SELECT rel.relname, conname, pg_get_constraintdef(con.oid), '', con.contype::text,
+func (db *PgConstraint) Query(q *c.QueryCtx) string {
+	return `SELECT rel.relname, conname, pg_get_constraintdef(con.oid), '', con.contype::text,
 		COALESCE((SELECT string_agg(a.attname, ',' ORDER BY k.ord)
 			FROM unnest(con.conkey) WITH ORDINALITY k(attnum, ord)
 			JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum), ''),
@@ -65,14 +58,14 @@ func (db *PgConstraint) Query(context interface{}) string {
 	INNER JOIN pg_catalog.pg_class rel ON rel.oid = con.conrelid
 	INNER JOIN pg_catalog.pg_namespace nsp ON nsp.oid = connamespace
 	WHERE contype IN ('f','p','c','u','x') AND nsp.nspname = ANY (current_schemas(false))
-	ORDER BY rel.relname, conname limit %d offset %d`, args[1].(int), args[0].(int))
+	ORDER BY rel.relname, conname`
 }
 
 // FromResult -
-func (db *PgConstraint) FromResult(rows *sql.Rows, context interface{}) *pb2.Table {
-	args := context.([]interface{})
-	args = append(args, "postgresql")
-	return c.GetConstraintFromRow(rows, args)
+func (db *PgConstraint) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.Table {
+	pr := *r
+	pr.DbType = "postgresql"
+	return c.GetConstraintFromRow(rows, &pr)
 }
 
 // GenerateRename - renaming a PRIMARY KEY/UNIQUE constraint also renames its index

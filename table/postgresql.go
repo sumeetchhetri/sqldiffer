@@ -79,7 +79,7 @@ func (db *PgTable) GenerateDel(tb *pb2.Table, context interface{}) string {
 }
 
 //Query -
-func (db *PgTable) Query(context interface{}) string {
+func (db *PgTable) Query(q *c.QueryCtx) string {
 	return `SELECT table_name,'N' FROM information_schema.tables WHERE table_schema = ANY (current_schemas(false)) AND table_type='BASE TABLE'
 		AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d JOIN pg_catalog.pg_class c ON c.oid = d.objid
 			JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -87,6 +87,6 @@ func (db *PgTable) Query(context interface{}) string {
 }
 
 //FromResult -
-func (db *PgTable) FromResult(rows *sql.Rows, context interface{}) *pb2.Table {
-	return c.GetTableFromRow(rows, context)
+func (db *PgTable) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.Table {
+	return c.GetTableFromRow(rows, r)
 }

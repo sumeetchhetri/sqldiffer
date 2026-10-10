@@ -29,6 +29,7 @@ jobs:
     - name: Build
       run: |
         go vet ./...
+        go test ./...
         go build -o bin/ ./schema_gen ./diff_gen
         CGO_ENABLED=0 go build -tags nooracle -o /tmp/nooracle/ ./schema_gen ./diff_gen
     - name: Install client

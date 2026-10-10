@@ -49,7 +49,7 @@ func (db *PgTrigger) GenerateDel(tr *pb2.Trigger, context interface{}) string {
 }
 
 //Query -
-func (db *PgTrigger) Query(context interface{}) string {
+func (db *PgTrigger) Query(q *c.QueryCtx) string {
 	return `select trigger_name, event_object_table, action_timing, event_manipulation, 
 		action_statement, action_orientation, COALESCE(action_condition, '')
 		from information_schema.triggers where trigger_schema = ANY (current_schemas(false))
@@ -59,8 +59,8 @@ func (db *PgTrigger) Query(context interface{}) string {
 var pgTrgFunc = regexp.MustCompile(`(?i)^execute\s+(?:procedure|function)\s+(.+?)\(`)
 
 //FromResult - columns 5..7 carry action_statement, action_orientation, action_condition
-func (db *PgTrigger) FromResult(rows *sql.Rows, context interface{}) *pb2.Trigger {
-	tr := c.GetTriggerFromRow(rows, context)
+func (db *PgTrigger) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.Trigger {
+	tr := c.GetTriggerFromRow(rows, r)
 	stmt, orient, cond := *tr.Function, *tr.FunctionDef, *tr.Definition
 	def := "FOR EACH " + orient
 	if cond != "" {
@@ -81,8 +81,8 @@ func (db *PgTrigger) FromResult(rows *sql.Rows, context interface{}) *pb2.Trigge
 }
 
 //DefineQuery -
-func (db *PgTrigger) DefineQuery(context interface{}) string {
-	function := context.(string)
+func (db *PgTrigger) DefineQuery(q *c.QueryCtx) string {
+	function := q.ObjectName
 	return fmt.Sprintf(`select pg_get_functiondef(pg_proc.oid) from pg_proc LEFT JOIN pg_namespace n 
 		ON n.oid = pg_proc.pronamespace where nspname = ANY (current_schemas(false)) and proname = '%s' 
 		and pg_catalog.pg_get_function_result(pg_proc.oid) = 'trigger'`, function)

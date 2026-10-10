@@ -75,7 +75,7 @@ func (db *SqlsSequence) GenerateDel(seq *pb2.Sequence, context interface{}) stri
 }
 
 // Query - cache_size is NULL for the server default cache; '0' marks NO CACHE
-func (db *SqlsSequence) Query(context interface{}) string {
+func (db *SqlsSequence) Query(q *c.QueryCtx) string {
 	return `SELECT s.name, CAST(s.start_value AS varchar(40)), CASE WHEN s.is_cycling = 1 THEN 'Y' ELSE 'N' END,
 		CAST(s.minimum_value AS varchar(40)), CAST(s.maximum_value AS varchar(40)), CAST(s.increment AS varchar(40)),
 		CASE WHEN s.is_cached = 0 THEN '0' ELSE ISNULL(CAST(s.cache_size AS varchar(20)), '') END,
@@ -84,12 +84,12 @@ func (db *SqlsSequence) Query(context interface{}) string {
 }
 
 // FromResult -
-func (db *SqlsSequence) FromResult(rows *sql.Rows, context interface{}) *pb2.Sequence {
+func (db *SqlsSequence) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.Sequence {
 	return c.GetSequenceFromRow(rows)
 }
 
 // ExQuery -
-func (db *SqlsSequence) ExQuery(context interface{}) string {
+func (db *SqlsSequence) ExQuery(q *c.QueryCtx) string {
 	return ""
 }
 

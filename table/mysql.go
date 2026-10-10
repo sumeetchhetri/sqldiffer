@@ -60,12 +60,12 @@ func (db *MysqlTable) GenerateDel(tb *pb2.Table, context interface{}) string {
 }
 
 // Query -
-func (db *MysqlTable) Query(context interface{}) string {
+func (db *MysqlTable) Query(q *c.QueryCtx) string {
 	return `SELECT table_name, 'N' FROM information_schema.tables
 		WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY table_name`
 }
 
 // FromResult -
-func (db *MysqlTable) FromResult(rows *sql.Rows, context interface{}) *pb2.Table {
-	return c.GetTableFromRow(rows, context)
+func (db *MysqlTable) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.Table {
+	return c.GetTableFromRow(rows, r)
 }

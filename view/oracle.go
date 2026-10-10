@@ -28,11 +28,11 @@ func (db *OrclView) GenerateDel(vw *pb2.View, context interface{}) string {
 }
 
 // Query -
-func (db *OrclView) Query(context interface{}) string {
+func (db *OrclView) Query(q *c.QueryCtx) string {
 	return "SELECT view_name, text FROM user_views ORDER BY view_name"
 }
 
 // FromResult -
-func (db *OrclView) FromResult(rows *sql.Rows, context interface{}) *pb2.View {
-	return c.GetViewFromRow(rows, context)
+func (db *OrclView) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.View {
+	return c.GetViewFromRow(rows, r)
 }

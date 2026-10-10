@@ -48,13 +48,13 @@ func (db *SqlsTable) GenerateDel(tb *pb2.Table, context interface{}) string {
 }
 
 // Query - tables of the connection's default schema
-func (db *SqlsTable) Query(context interface{}) string {
+func (db *SqlsTable) Query(q *c.QueryCtx) string {
 	return `SELECT t.name, 'N' FROM sys.tables t
 		WHERE t.schema_id = SCHEMA_ID() AND t.is_ms_shipped = 0 AND t.name <> 'sysdiagrams'
 		ORDER BY t.name`
 }
 
 // FromResult -
-func (db *SqlsTable) FromResult(rows *sql.Rows, context interface{}) *pb2.Table {
-	return c.GetTableFromRow(rows, context)
+func (db *SqlsTable) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.Table {
+	return c.GetTableFromRow(rows, r)
 }

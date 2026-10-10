@@ -32,13 +32,8 @@ func (db *SqlsIndex) GenerateRename(from, to *pb2.Index) string {
 	return "\nEXEC sp_rename N'" + c.MsLit(obj) + "', N'" + c.MsLit(*to.Name) + "', N'INDEX'" + c.MsGo
 }
 
-// CountQuery -
-func (db *SqlsIndex) CountQuery(context interface{}) string {
-	return ""
-}
-
 // Query - plain (non-key) row-store indexes with INCLUDE columns and filters
-func (db *SqlsIndex) Query(context interface{}) string {
+func (db *SqlsIndex) Query(q *c.QueryCtx) string {
 	return `SELECT t.name, i.name,
 		'CREATE ' + CASE WHEN i.is_unique = 1 THEN 'UNIQUE ' ELSE '' END
 			+ CASE WHEN i.type = 1 THEN 'CLUSTERED' ELSE 'NONCLUSTERED' END
@@ -65,6 +60,6 @@ func (db *SqlsIndex) Query(context interface{}) string {
 }
 
 // FromResult -
-func (db *SqlsIndex) FromResult(rows *sql.Rows, context interface{}) *pb2.Index {
-	return c.GetIndexFromRow(rows, context)
+func (db *SqlsIndex) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.Index {
+	return c.GetIndexFromRow(rows, r)
 }

@@ -28,7 +28,7 @@ func (db *MysqlStoredProcedure) GenerateDel(sp *pb2.StoredProcedure, context int
 }
 
 // Query - rebuilds the CREATE statement from information_schema (ROUTINE_DEFINITION is only the body)
-func (db *MysqlStoredProcedure) Query(context interface{}) string {
+func (db *MysqlStoredProcedure) Query(q *c.QueryCtx) string {
 	return "SELECT r.routine_name," + `
 		CONCAT('CREATE ', r.routine_type, ' ` + "`" + `', r.routine_name, '` + "`" + `(',
 			COALESCE((SELECT GROUP_CONCAT(CONCAT_WS(' ', IF(r.routine_type = 'PROCEDURE', p.parameter_mode, NULL),
@@ -50,12 +50,12 @@ func (db *MysqlStoredProcedure) Query(context interface{}) string {
 }
 
 // FromResult -
-func (db *MysqlStoredProcedure) FromResult(rows *sql.Rows, context interface{}) *pb2.StoredProcedure {
-	return c.GetProcedureFromRow(rows, context)
+func (db *MysqlStoredProcedure) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.StoredProcedure {
+	return c.GetProcedureFromRow(rows, r)
 }
 
 // DefineQuery -
-func (db *MysqlStoredProcedure) DefineQuery(context interface{}) string {
+func (db *MysqlStoredProcedure) DefineQuery(q *c.QueryCtx) string {
 	return ""
 }
 

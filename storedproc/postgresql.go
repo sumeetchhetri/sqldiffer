@@ -44,9 +44,8 @@ func (db *PgStoredProcedure) GenerateDel(sp *pb2.StoredProcedure, context interf
 }
 
 //Query - routines that are not extension members (name patterns would also hide user routines such as status_*)
-func (db *PgStoredProcedure) Query(context interface{}) string {
-	args := context.([]interface{})
-	dbvers, _ := strconv.Atoi(args[1].(string))
+func (db *PgStoredProcedure) Query(q *c.QueryCtx) string {
+	dbvers, _ := strconv.Atoi(q.Version)
 	kind, drop := "not p.proisagg and not p.proiswindow", "'DROP FUNCTION '"
 	if dbvers >= 110000 {
 		kind, drop = "p.prokind IN ('f', 'p')", "CASE p.prokind WHEN 'p' THEN 'DROP PROCEDURE ' ELSE 'DROP FUNCTION ' END"
@@ -72,15 +71,14 @@ func (db *PgStoredProcedure) CanReplace(src, dst *pb2.StoredProcedure) bool {
 }
 
 //FromResult -
-func (db *PgStoredProcedure) FromResult(rows *sql.Rows, context interface{}) *pb2.StoredProcedure {
-	return c.GetProcedureFromRow(rows, context)
+func (db *PgStoredProcedure) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.StoredProcedure {
+	return c.GetProcedureFromRow(rows, r)
 }
 
 //DefineQuery -
-func (db *PgStoredProcedure) DefineQuery(context interface{}) string {
-	args := context.([]interface{})
-	spName := args[0].(string)
-	spNumPars := args[1].(int32)
+func (db *PgStoredProcedure) DefineQuery(q *c.QueryCtx) string {
+	spName := q.ProcName
+	spNumPars := q.NumParams
 	return fmt.Sprintf(`select pg_get_functiondef(pg_proc.oid) from pg_proc LEFT JOIN pg_namespace n ON n.oid = pg_proc.pronamespace
 		where nspname = ANY (current_schemas(false)) and proname = '%s' and pronargs = %d`, spName, spNumPars)
 }

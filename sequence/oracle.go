@@ -97,19 +97,19 @@ func (db *OrclSequence) GenerateDel(seq *pb2.Sequence, context interface{}) stri
 }
 
 // Query -
-func (db *OrclSequence) Query(context interface{}) string {
+func (db *OrclSequence) Query(q *c.QueryCtx) string {
 	return `SELECT sequence_name, TO_CHAR(last_number), cycle_flag, TO_CHAR(min_value), TO_CHAR(max_value),
 		TO_CHAR(increment_by), TO_CHAR(cache_size), order_flag, NULL FROM user_sequences
 		WHERE sequence_name NOT LIKE 'ISEQ$$%' ORDER BY sequence_name`
 }
 
 // FromResult -
-func (db *OrclSequence) FromResult(rows *sql.Rows, context interface{}) *pb2.Sequence {
+func (db *OrclSequence) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.Sequence {
 	return c.GetSequenceFromRow(rows)
 }
 
 // ExQuery -
-func (db *OrclSequence) ExQuery(context interface{}) string {
+func (db *OrclSequence) ExQuery(q *c.QueryCtx) string {
 	return ""
 }
 

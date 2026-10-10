@@ -40,7 +40,7 @@ func (db *OrclStoredProcedure) GenerateDel(sp *pb2.StoredProcedure, context inte
 }
 
 // Query -
-func (db *OrclStoredProcedure) Query(context interface{}) string {
+func (db *OrclStoredProcedure) Query(q *c.QueryCtx) string {
 	return `SELECT object_name, dbms_metadata.get_ddl(object_type, object_name), '',
 		'DROP ' || object_type || ' "' || object_name || '"', 0
 		FROM user_objects WHERE object_type IN ('FUNCTION', 'PROCEDURE', 'PACKAGE')
@@ -48,14 +48,14 @@ func (db *OrclStoredProcedure) Query(context interface{}) string {
 }
 
 // FromResult - dbms_metadata DDL names the owner; make it schema-neutral
-func (db *OrclStoredProcedure) FromResult(rows *sql.Rows, context interface{}) *pb2.StoredProcedure {
-	sp := c.GetProcedureFromRow(rows, context)
+func (db *OrclStoredProcedure) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.StoredProcedure {
+	sp := c.GetProcedureFromRow(rows, r)
 	sp.Definition = proto.String(strings.TrimSpace(orUnitOwner.ReplaceAllString(*sp.Definition, "$1$2")))
 	return sp
 }
 
 // DefineQuery -
-func (db *OrclStoredProcedure) DefineQuery(context interface{}) string {
+func (db *OrclStoredProcedure) DefineQuery(q *c.QueryCtx) string {
 	return ""
 }
 

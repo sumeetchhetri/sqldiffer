@@ -87,9 +87,8 @@ func (db *PgSequence) GenerateDel(seq *pb2.Sequence, context interface{}) string
 }
 
 //Query -
-func (db *PgSequence) Query(context interface{}) string {
-	args := context.([]interface{})
-	dbvers, _ := strconv.Atoi(args[1].(string))
+func (db *PgSequence) Query(q *c.QueryCtx) string {
+	dbvers, _ := strconv.Atoi(q.Version)
 	if dbvers < 100000 {
 		return `SELECT sequence_name, 
 			start_value,
@@ -126,16 +125,15 @@ func (db *PgSequence) Query(context interface{}) string {
 }
 
 //FromResult -
-func (db *PgSequence) FromResult(rows *sql.Rows, context interface{}) *pb2.Sequence {
+func (db *PgSequence) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.Sequence {
 	return c.GetSequenceFromRow(rows)
 }
 
 //ExQuery -
-func (db *PgSequence) ExQuery(context interface{}) string {
-	args := context.([]interface{})
-	dbvers, _ := strconv.Atoi(args[1].(string))
+func (db *PgSequence) ExQuery(q *c.QueryCtx) string {
+	dbvers, _ := strconv.Atoi(q.Version)
 	if dbvers < 100000 {
-		return "select cache_value from " + c.PgQuoteIdent(args[0].(string))
+		return "select cache_value from " + c.PgQuoteIdent(q.ObjectName)
 	}
 	return ""
 }

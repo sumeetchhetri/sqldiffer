@@ -52,7 +52,7 @@ func pgViewKind(vw *pb2.View) string {
 }
 
 //Query -
-func (db *PgView) Query(context interface{}) string {
+func (db *PgView) Query(q *c.QueryCtx) string {
 	return `SELECT c.relname, pg_get_viewdef(c.oid) FROM pg_catalog.pg_class c
 		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 		WHERE c.relkind = 'v' AND n.nspname = ANY (current_schemas(false))
@@ -60,6 +60,6 @@ func (db *PgView) Query(context interface{}) string {
 }
 
 //FromResult -
-func (db *PgView) FromResult(rows *sql.Rows, context interface{}) *pb2.View {
-	return c.GetViewFromRow(rows, context)
+func (db *PgView) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.View {
+	return c.GetViewFromRow(rows, r)
 }

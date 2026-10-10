@@ -2,7 +2,6 @@ package column
 
 import (
 	sql "database/sql"
-	"fmt"
 	"strings"
 
 	c "github.com/sumeetchhetri/sqldiffer/common"
@@ -72,9 +71,8 @@ func (db *OrclColumn) GenerateDel(co *pb2.Column, context interface{}) string {
 }
 
 // Query - declared type rebuilt from precision/scale/char semantics (data_length is 22 for every NUMBER)
-func (db *OrclColumn) Query(context interface{}) string {
-	args := context.([]interface{})
-	return fmt.Sprintf(`SELECT column_id, column_name, nullable,
+func (db *OrclColumn) Query(q *c.QueryCtx) string {
+	return `SELECT column_id, column_name, nullable,
 		CASE
 			WHEN data_type = 'NUMBER' AND data_precision IS NOT NULL
 				THEN 'NUMBER(' || data_precision || CASE WHEN data_scale <> 0 THEN ',' || data_scale END || ')'
@@ -89,11 +87,10 @@ func (db *OrclColumn) Query(context interface{}) string {
 		CAST(NULL AS NUMBER), CAST(NULL AS NUMBER), CAST(NULL AS NUMBER), data_default, table_name, 0 rn
 		FROM user_tab_columns
 		WHERE table_name IN (SELECT table_name FROM user_tables WHERE dropped = 'NO')
-		ORDER BY table_name, column_id
-		OFFSET %d ROWS FETCH NEXT %d ROWS ONLY`, args[0].(int), args[1].(int))
+		ORDER BY table_name, column_id`
 }
 
 // FromResult -
-func (db *OrclColumn) FromResult(rows *sql.Rows, context interface{}) *pb2.Table {
-	return c.GetColumnFromRow(rows, context)
+func (db *OrclColumn) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.Table {
+	return c.GetColumnFromRow(rows, r)
 }

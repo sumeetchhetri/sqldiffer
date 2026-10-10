@@ -4,6 +4,7 @@ import (
 	sql "database/sql"
 	//"fmt"
 	//proto "github.com/golang/protobuf/proto"
+	c "github.com/sumeetchhetri/sqldiffer/common"
 	pb2 "github.com/sumeetchhetri/sqldiffer/protos"
 )
 
@@ -27,17 +28,17 @@ func (db *MysqlSequence) GenerateDel(seq *pb2.Sequence, context interface{}) str
 }
 
 //Query -
-func (db *MysqlSequence) Query(context interface{}) string {
+func (db *MysqlSequence) Query(q *c.QueryCtx) string {
 	return ""
 }
 
 //FromResult -
-func (db *MysqlSequence) FromResult(rows *sql.Rows, context interface{}) *pb2.Sequence {
+func (db *MysqlSequence) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.Sequence {
 	return nil
 }
 
 //ExQuery -
-func (db *MysqlSequence) ExQuery(context interface{}) string {
+func (db *MysqlSequence) ExQuery(q *c.QueryCtx) string {
 	return ""
 }
 

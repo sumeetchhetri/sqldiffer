@@ -57,11 +57,11 @@ func (db OrclTable) GenerateDel(tb *pb2.Table, context interface{}) string {
 }
 
 // Query - excludes tables in the recycle bin
-func (db OrclTable) Query(context interface{}) string {
+func (db OrclTable) Query(q *c.QueryCtx) string {
 	return "SELECT table_name, temporary FROM user_tables WHERE dropped = 'NO' ORDER BY table_name"
 }
 
 // FromResult -
-func (db OrclTable) FromResult(rows *sql.Rows, context interface{}) *pb2.Table {
-	return c.GetTableFromRow(rows, context)
+func (db OrclTable) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.Table {
+	return c.GetTableFromRow(rows, r)
 }

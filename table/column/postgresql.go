@@ -2,7 +2,6 @@ package column
 
 import (
 	sql "database/sql"
-	"fmt"
 	"strings"
 
 	c "github.com/sumeetchhetri/sqldiffer/common"
@@ -90,9 +89,8 @@ func (db *PgColumn) GenerateDel(co *pb2.Column, context interface{}) string {
 }
 
 // Query -
-func (db *PgColumn) Query(context interface{}) string {
-	args := context.([]interface{})
-	return fmt.Sprintf(`
+func (db *PgColumn) Query(q *c.QueryCtx) string {
+	return `
 		SELECT ordinal_position AS position, 
 			column_name, 
 			CASE 
@@ -121,10 +119,10 @@ func (db *PgColumn) Query(context interface{}) string {
 		       ON a.attrelid = cc.oid
 		      AND a.attname = col.column_name
 		WHERE  table_schema = ANY ( current_schemas(false) ) 
-		ORDER  BY table_name, ordinal_position limit %d offset %d`, args[1].(int), args[0].(int))
+		ORDER  BY table_name, ordinal_position`
 }
 
 // FromResult -
-func (db *PgColumn) FromResult(rows *sql.Rows, context interface{}) *pb2.Table {
-	return c.GetColumnFromRow(rows, context)
+func (db *PgColumn) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.Table {
+	return c.GetColumnFromRow(rows, r)
 }

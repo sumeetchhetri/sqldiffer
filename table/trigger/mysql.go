@@ -29,19 +29,19 @@ func (db *MysqlTrigger) GenerateDel(tr *pb2.Trigger, context interface{}) string
 }
 
 // Query -
-func (db *MysqlTrigger) Query(context interface{}) string {
+func (db *MysqlTrigger) Query(q *c.QueryCtx) string {
 	return `SELECT trigger_name, event_object_table, action_timing, event_manipulation, '', '', action_statement
 		FROM information_schema.triggers WHERE trigger_schema = DATABASE()
 		ORDER BY event_object_table, action_timing, event_manipulation, action_order`
 }
 
 // FromResult -
-func (db *MysqlTrigger) FromResult(rows *sql.Rows, context interface{}) *pb2.Trigger {
-	return c.GetTriggerFromRow(rows, context)
+func (db *MysqlTrigger) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.Trigger {
+	return c.GetTriggerFromRow(rows, r)
 }
 
 // DefineQuery -
-func (db *MysqlTrigger) DefineQuery(context interface{}) string {
+func (db *MysqlTrigger) DefineQuery(q *c.QueryCtx) string {
 	return ""
 }
 

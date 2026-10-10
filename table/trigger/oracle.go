@@ -31,7 +31,7 @@ func (db *OrclTrigger) GenerateDel(tr *pb2.Trigger, context interface{}) string 
 }
 
 // Query -
-func (db *OrclTrigger) Query(context interface{}) string {
+func (db *OrclTrigger) Query(q *c.QueryCtx) string {
 	return `SELECT trigger_name, table_name, trigger_type, triggering_event,
 		'', description, dbms_metadata.get_ddl('TRIGGER', trigger_name) FROM user_triggers
 		WHERE base_object_type = 'TABLE' AND table_name IN (SELECT table_name FROM user_tables WHERE dropped = 'NO')
@@ -44,8 +44,8 @@ var (
 )
 
 // FromResult - dbms_metadata DDL names the owner and appends ALTER TRIGGER ... ENABLE; make it schema-neutral
-func (db *OrclTrigger) FromResult(rows *sql.Rows, context interface{}) *pb2.Trigger {
-	tr := c.GetTriggerFromRow(rows, context)
+func (db *OrclTrigger) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.Trigger {
+	tr := c.GetTriggerFromRow(rows, r)
 	def := orTrgOwner.ReplaceAllString(*tr.Definition, "$1$2")
 	def = orTrgEnable.ReplaceAllString(def, "")
 	tr.Definition = proto.String(strings.TrimSpace(def))
@@ -55,7 +55,7 @@ func (db *OrclTrigger) FromResult(rows *sql.Rows, context interface{}) *pb2.Trig
 }
 
 // DefineQuery -
-func (db *OrclTrigger) DefineQuery(context interface{}) string {
+func (db *OrclTrigger) DefineQuery(q *c.QueryCtx) string {
 	return ""
 }
 

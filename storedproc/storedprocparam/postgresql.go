@@ -14,10 +14,9 @@ type PgStoredProcedureParam struct {
 }
 
 //Query -
-func (db *PgStoredProcedureParam) Query(context interface{}) string {
-	args := context.([]interface{})
-	spName := args[0].(string)
-	spNumPars := args[1].(int32)
+func (db *PgStoredProcedureParam) Query(q *c.QueryCtx) string {
+	spName := q.ProcName
+	spNumPars := q.NumParams
 	return fmt.Sprintf(`SELECT 0,pg_catalog.pg_get_function_arguments(p.oid),'',0,0,'','',0,'PG'
 					FROM pg_catalog.pg_proc p 
 					JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace 
@@ -27,6 +26,6 @@ func (db *PgStoredProcedureParam) Query(context interface{}) string {
 }
 
 //FromResult -
-func (db *PgStoredProcedureParam) FromResult(rows *sql.Rows, context interface{}) interface{} {
-	return c.GetProcedureParamsFromRow(rows, context)
+func (db *PgStoredProcedureParam) FromResult(rows *sql.Rows, r *c.RowCtx) interface{} {
+	return c.GetProcedureParamsFromRow(rows, r)
 }

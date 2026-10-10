@@ -26,13 +26,8 @@ func (db *MysqlIndex) GenerateDel(in *pb2.Index, context interface{}) string {
 	return "\nDROP INDEX " + c.MyQuoteIdent(*in.Name) + " ON " + c.MyQuoteIdent(*in.TableName) + ";\n"
 }
 
-// CountQuery -
-func (db *MysqlIndex) CountQuery(context interface{}) string {
-	return ""
-}
-
 // Query - primary keys and unique indexes are constraints (MySQL lists unique indexes as UNIQUE constraints)
-func (db *MysqlIndex) Query(context interface{}) string {
+func (db *MysqlIndex) Query(q *c.QueryCtx) string {
 	return "SELECT s.table_name, s.index_name," + `
 		CONCAT('CREATE ', IF(MAX(s.non_unique) = 0, 'UNIQUE ', ''),
 			IF(MAX(s.index_type) IN ('FULLTEXT', 'SPATIAL'), CONCAT(MAX(s.index_type), ' '), ''),
@@ -54,8 +49,8 @@ func (db *MysqlIndex) Query(context interface{}) string {
 }
 
 // FromResult -
-func (db *MysqlIndex) FromResult(rows *sql.Rows, context interface{}) *pb2.Index {
-	return c.GetIndexFromRow(rows, context)
+func (db *MysqlIndex) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.Index {
+	return c.GetIndexFromRow(rows, r)
 }
 
 // GenerateRename - MySQL 5.7+, MariaDB 10.5.2+

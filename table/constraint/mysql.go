@@ -2,7 +2,6 @@ package constraint
 
 import (
 	"database/sql"
-	"fmt"
 
 	c "github.com/sumeetchhetri/sqldiffer/common"
 	pb2 "github.com/sumeetchhetri/sqldiffer/protos"
@@ -43,20 +42,14 @@ func (db *MysqlConstraint) GenerateDel(cn *pb2.Constraint, context interface{}) 
 	return tbl + " DROP CONSTRAINT " + c.MyQuoteIdent(*cn.Name) + ";\n"
 }
 
-// CountQuery -
-func (db *MysqlConstraint) CountQuery(context interface{}) string {
-	return ""
-}
-
 // Query - one row per constraint; FKs into another database keep its name; check_constraints is joined by name only (MySQL 8 has no table_name there)
-func (db *MysqlConstraint) Query(context interface{}) string {
-	args := context.([]interface{})
-	return fmt.Sprintf("SELECT tc.table_name, tc.constraint_name,"+`
+func (db *MysqlConstraint) Query(q *c.QueryCtx) string {
+	return "SELECT tc.table_name, tc.constraint_name," + `
 		CASE tc.constraint_type
 			WHEN 'PRIMARY KEY' THEN CONCAT('PRIMARY KEY (', k.cols, ')')
 			WHEN 'UNIQUE' THEN CONCAT('UNIQUE (', k.cols, ')')
 			WHEN 'FOREIGN KEY' THEN CONCAT('FOREIGN KEY (', k.cols, ') REFERENCES ',
-				IF(k.rsch <> DATABASE(), CONCAT('`+"`"+`', k.rsch, '`+"`"+`.'), ''), '`+"`"+`', k.rtab, '`+"`"+` (', k.rcols,
+				IF(k.rsch <> DATABASE(), CONCAT('` + "`" + `', k.rsch, '` + "`" + `.'), ''), '` + "`" + `', k.rtab, '` + "`" + ` (', k.rcols,
 				') ON DELETE ', rc.delete_rule, ' ON UPDATE ', rc.update_rule)
 			WHEN 'CHECK' THEN CONCAT('CHECK (', cc.check_clause, ')')
 		END,
@@ -64,10 +57,10 @@ func (db *MysqlConstraint) Query(context interface{}) string {
 		FROM information_schema.table_constraints tc
 		LEFT JOIN (
 			SELECT table_name, constraint_name,
-				GROUP_CONCAT(CONCAT('`+"`"+`', column_name, '`+"`"+`') ORDER BY ordinal_position SEPARATOR ', ') cols,
+				GROUP_CONCAT(CONCAT('` + "`" + `', column_name, '` + "`" + `') ORDER BY ordinal_position SEPARATOR ', ') cols,
 				GROUP_CONCAT(column_name ORDER BY ordinal_position) plain,
 				MAX(referenced_table_name) rtab, MAX(referenced_table_schema) rsch,
-				GROUP_CONCAT(CONCAT('`+"`"+`', referenced_column_name, '`+"`"+`') ORDER BY ordinal_position SEPARATOR ', ') rcols,
+				GROUP_CONCAT(CONCAT('` + "`" + `', referenced_column_name, '` + "`" + `') ORDER BY ordinal_position SEPARATOR ', ') rcols,
 				GROUP_CONCAT(referenced_column_name ORDER BY ordinal_position) rplain
 			FROM information_schema.key_column_usage
 			WHERE table_schema = DATABASE()
@@ -80,13 +73,12 @@ func (db *MysqlConstraint) Query(context interface{}) string {
 			ON cc.constraint_schema = tc.constraint_schema AND cc.constraint_name = tc.constraint_name
 			AND tc.constraint_type = 'CHECK'
 		WHERE tc.table_schema = DATABASE()
-		ORDER BY tc.table_name, tc.constraint_name
-		LIMIT %d OFFSET %d`, args[1].(int), args[0].(int))
+		ORDER BY tc.table_name, tc.constraint_name`
 }
 
 // FromResult -
-func (db *MysqlConstraint) FromResult(rows *sql.Rows, context interface{}) *pb2.Table {
-	return c.GetConstraintFromRow(rows, context)
+func (db *MysqlConstraint) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.Table {
+	return c.GetConstraintFromRow(rows, r)
 }
 
 // GenerateRename - a UNIQUE constraint is an index; MySQL cannot rename FOREIGN KEY/CHECK constraints

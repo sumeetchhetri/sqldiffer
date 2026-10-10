@@ -28,13 +28,8 @@ func (db *OrclIndex) GenerateDel(in *pb2.Index, context interface{}) string {
 	return "\nDROP INDEX " + c.OrQuoteIdent(*in.Name) + ";\n"
 }
 
-// CountQuery -
-func (db *OrclIndex) CountQuery(context interface{}) string {
-	return "select count(1) from user_indexes"
-}
-
 // Query - indexes backing PRIMARY KEY/UNIQUE constraints come with the constraint
-func (db *OrclIndex) Query(context interface{}) string {
+func (db *OrclIndex) Query(q *c.QueryCtx) string {
 	return `SELECT i.table_name, i.index_name, i.uniqueness, ic.column_name, ie.column_expression, ic.descend
 		FROM user_indexes i
 		JOIN user_ind_columns ic ON ic.index_name = i.index_name
@@ -47,7 +42,7 @@ func (db *OrclIndex) Query(context interface{}) string {
 }
 
 // FromResult - rows arrive one per column; later rows extend the index created by the first
-func (db *OrclIndex) FromResult(rows *sql.Rows, context interface{}) *pb2.Index {
+func (db *OrclIndex) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.Index {
 	var (
 		table, name, uniq, col, descend string
 		expr                            sql.NullString
@@ -62,8 +57,7 @@ func (db *OrclIndex) FromResult(rows *sql.Rows, context interface{}) *pb2.Index 
 	if descend == "DESC" {
 		tok += " DESC"
 	}
-	idxs := context.([]interface{})[0].(map[string]*pb2.Index)
-	in, ok := idxs[table+"\x00"+name]
+	in, ok := r.Indexes[c.Key(table, name)]
 	if !ok {
 		in = &pb2.Index{Name: proto.String(name), TableName: proto.String(table), Props: map[string]string{"Arg2": uniq}}
 	}

@@ -51,9 +51,8 @@ func (db *SqlsColumn) GenerateDel(co *pb2.Column, context interface{}) string {
 }
 
 // Query - declared type rebuilt from sys.columns (information_schema loses lengths/precision)
-func (db *SqlsColumn) Query(context interface{}) string {
-	args := context.([]interface{})
-	return fmt.Sprintf(`SELECT c.column_id, c.name, CASE WHEN c.is_nullable = 1 THEN 'Y' ELSE 'N' END,
+func (db *SqlsColumn) Query(q *c.QueryCtx) string {
+	return `SELECT c.column_id, c.name, CASE WHEN c.is_nullable = 1 THEN 'Y' ELSE 'N' END,
 		CASE
 			WHEN ty.name IN ('varchar', 'char', 'varbinary', 'binary')
 				THEN ty.name + '(' + CASE WHEN c.max_length = -1 THEN 'max' ELSE CAST(c.max_length AS varchar(10)) END + ')'
@@ -74,11 +73,10 @@ func (db *SqlsColumn) Query(context interface{}) string {
 		JOIN sys.types ty ON ty.user_type_id = c.user_type_id
 		LEFT JOIN sys.identity_columns ic ON ic.object_id = c.object_id AND ic.column_id = c.column_id
 		WHERE t.schema_id = SCHEMA_ID() AND t.is_ms_shipped = 0 AND t.name <> 'sysdiagrams'
-		ORDER BY t.name, c.column_id
-		OFFSET %d ROWS FETCH NEXT %d ROWS ONLY`, args[0].(int), args[1].(int))
+		ORDER BY t.name, c.column_id`
 }
 
 // FromResult -
-func (db *SqlsColumn) FromResult(rows *sql.Rows, context interface{}) *pb2.Table {
-	return c.GetColumnFromRow(rows, context)
+func (db *SqlsColumn) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.Table {
+	return c.GetColumnFromRow(rows, r)
 }

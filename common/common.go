@@ -23,13 +23,38 @@ type DbIntf interface {
 	CreateSchema(db *pb2.Db) string
 }
 
+// QueryCtx - parameters of one catalog query; each dialect uses the fields it needs
+type QueryCtx struct {
+	DbName     string
+	SchemaName string
+	Version    string // as returned by the dialect's Version() query; "" when it has none
+	ProcName   string // StoredProcedureParam.Query / StoredProcedure.DefineQuery: one routine
+	NumParams  int32
+	ObjectName string // Sequence.ExQuery: the sequence; Trigger.DefineQuery: the trigger function
+}
+
+// RowCtx - extraction state the FromResult row parsers read and attach rows to
+type RowCtx struct {
+	Tables      map[string]*pb2.Table      // by table name
+	Constraints map[string]*pb2.Constraint // by Key(table, constraint), for dialects returning a row per column
+	Indexes     map[string]*pb2.Index      // by Key(table, index)
+	SchemaName  string
+	ProcName    string // PostgreSQL routine parameters: the routine the argument list belongs to
+	DbType      string // "postgresql": PostgreSQL constraint rows
+}
+
+// Key - compound map key for objects scoped to a table (or any other parent)
+func Key(parts ...string) string {
+	return strings.Join(parts, "\x00")
+}
+
 // TableIntf - The Db Interface Type
 type TableIntf interface {
 	GenerateNew(tbl *pb2.Table, context interface{}) string
 	GenerateUpd(tbl *pb2.Table, context interface{}) string
 	GenerateDel(tbl *pb2.Table, context interface{}) string
-	Query(context interface{}) string
-	FromResult(rows *sql.Rows, context interface{}) *pb2.Table
+	Query(q *QueryCtx) string
+	FromResult(rows *sql.Rows, r *RowCtx) *pb2.Table
 }
 
 // ColumnIntf - The Db Interface Type
@@ -37,8 +62,8 @@ type ColumnIntf interface {
 	GenerateNew(tbl *pb2.Column, context interface{}) string
 	GenerateUpd(tbl *pb2.Column, context interface{}) string
 	GenerateDel(tbl *pb2.Column, context interface{}) string
-	Query(context interface{}) string
-	FromResult(rows *sql.Rows, context interface{}) *pb2.Table
+	Query(q *QueryCtx) string
+	FromResult(rows *sql.Rows, r *RowCtx) *pb2.Table
 }
 
 // ConstraintIntf - The Db Interface Type
@@ -46,9 +71,8 @@ type ConstraintIntf interface {
 	GenerateNew(tbl *pb2.Constraint, context interface{}) string
 	GenerateUpd(tbl *pb2.Constraint, context interface{}) string
 	GenerateDel(tbl *pb2.Constraint, context interface{}) string
-	CountQuery(context interface{}) string
-	Query(context interface{}) string
-	FromResult(rows *sql.Rows, context interface{}) *pb2.Table
+	Query(q *QueryCtx) string
+	FromResult(rows *sql.Rows, r *RowCtx) *pb2.Table
 }
 
 // IndexIntf - The Db Interface Type
@@ -56,9 +80,8 @@ type IndexIntf interface {
 	GenerateNew(tbl *pb2.Index, context interface{}) string
 	GenerateUpd(tbl *pb2.Index, context interface{}) string
 	GenerateDel(tbl *pb2.Index, context interface{}) string
-	CountQuery(context interface{}) string
-	Query(context interface{}) string
-	FromResult(rows *sql.Rows, context interface{}) *pb2.Index
+	Query(q *QueryCtx) string
+	FromResult(rows *sql.Rows, r *RowCtx) *pb2.Index
 }
 
 // TriggerIntf -
@@ -66,9 +89,9 @@ type TriggerIntf interface {
 	GenerateNew(tbl *pb2.Trigger, context interface{}) string
 	GenerateUpd(tbl *pb2.Trigger, context interface{}) string
 	GenerateDel(tbl *pb2.Trigger, context interface{}) string
-	Query(context interface{}) string
-	FromResult(rows *sql.Rows, context interface{}) *pb2.Trigger
-	DefineQuery(context interface{}) string
+	Query(q *QueryCtx) string
+	FromResult(rows *sql.Rows, r *RowCtx) *pb2.Trigger
+	DefineQuery(q *QueryCtx) string
 	GetDefinition(rows *sql.Rows) string
 }
 
@@ -77,8 +100,8 @@ type ViewIntf interface {
 	GenerateNew(tbl *pb2.View, context interface{}) string
 	GenerateUpd(tbl *pb2.View, context interface{}) string
 	GenerateDel(tbl *pb2.View, context interface{}) string
-	Query(context interface{}) string
-	FromResult(rows *sql.Rows, context interface{}) *pb2.View
+	Query(q *QueryCtx) string
+	FromResult(rows *sql.Rows, r *RowCtx) *pb2.View
 }
 
 // SequenceIntf - The Db Interface Type
@@ -86,9 +109,9 @@ type SequenceIntf interface {
 	GenerateNew(tbl *pb2.Sequence, context interface{}) string
 	GenerateUpd(tbl *pb2.Sequence, context interface{}) string
 	GenerateDel(tbl *pb2.Sequence, context interface{}) string
-	Query(context interface{}) string
-	FromResult(rows *sql.Rows, context interface{}) *pb2.Sequence
-	ExQuery(context interface{}) string
+	Query(q *QueryCtx) string
+	FromResult(rows *sql.Rows, r *RowCtx) *pb2.Sequence
+	ExQuery(q *QueryCtx) string
 	UpdateSequence(rows *sql.Rows, s *pb2.Sequence)
 }
 
@@ -97,16 +120,16 @@ type StoredProcedureIntf interface {
 	GenerateNew(tbl *pb2.StoredProcedure, context interface{}) string
 	GenerateUpd(tbl *pb2.StoredProcedure, context interface{}) string
 	GenerateDel(tbl *pb2.StoredProcedure, context interface{}) string
-	Query(context interface{}) string
-	FromResult(rows *sql.Rows, context interface{}) *pb2.StoredProcedure
-	DefineQuery(context interface{}) string
+	Query(q *QueryCtx) string
+	FromResult(rows *sql.Rows, r *RowCtx) *pb2.StoredProcedure
+	DefineQuery(q *QueryCtx) string
 	Definition(rows *sql.Rows) string
 }
 
 // StoredProcedureParamIntf - The Db Interface Type
 type StoredProcedureParamIntf interface {
-	Query(context interface{}) string
-	FromResult(rows *sql.Rows, context interface{}) interface{}
+	Query(q *QueryCtx) string
+	FromResult(rows *sql.Rows, r *RowCtx) interface{}
 }
 
 // SchemaDiffAction -
@@ -598,7 +621,7 @@ func StringEqualsIgnSpace(v1, v2 string) bool {
 }
 
 // GetColumnFromRow -
-func GetColumnFromRow(rows *sql.Rows, context interface{}) *pb2.Table {
+func GetColumnFromRow(rows *sql.Rows, r *RowCtx) *pb2.Table {
 	sp := pb2.Column{}
 
 	var (
@@ -647,9 +670,7 @@ func GetColumnFromRow(rows *sql.Rows, context interface{}) *pb2.Table {
 	}
 	sp.DefVal = proto.String(defv.String)
 
-	tbls := context.(map[string]*pb2.Table)
-
-	tsp, ok := tbls[*sp.TableName]
+	tsp, ok := r.Tables[*sp.TableName]
 	if ok {
 		tsp.Columns = append(tsp.Columns, &sp)
 		return tsp
@@ -685,7 +706,7 @@ func GetSequenceFromRow(rows *sql.Rows) *pb2.Sequence {
 }
 
 // GetTableFromRow -
-func GetTableFromRow(rows *sql.Rows, context interface{}) *pb2.Table {
+func GetTableFromRow(rows *sql.Rows, _ *RowCtx) *pb2.Table {
 	sp := pb2.Table{}
 
 	var b string
@@ -704,7 +725,7 @@ func GetTableFromRow(rows *sql.Rows, context interface{}) *pb2.Table {
 }
 
 // GetTriggerFromRow -
-func GetTriggerFromRow(rows *sql.Rows, context interface{}) *pb2.Trigger {
+func GetTriggerFromRow(rows *sql.Rows, _ *RowCtx) *pb2.Trigger {
 	sp := pb2.Trigger{}
 
 	var (
@@ -762,10 +783,9 @@ func MergeDuplicates(triggers []*pb2.Trigger) []*pb2.Trigger {
 }
 
 // GetIndexFromRow -
-func GetIndexFromRow(rows *sql.Rows, context interface{}) *pb2.Index {
+func GetIndexFromRow(rows *sql.Rows, r *RowCtx) *pb2.Index {
 	sp := pb2.Index{}
-	args := context.([]interface{})
-	indxsColMap := args[0].(map[string]*pb2.Index)
+	indxsColMap := r.Indexes
 
 	sp.Props = make(map[string]string)
 
@@ -819,15 +839,10 @@ func GetIndexFromRow(rows *sql.Rows, context interface{}) *pb2.Index {
 }
 
 // GetConstraintFromRow -
-func GetConstraintFromRow(rows *sql.Rows, context interface{}) *pb2.Table {
+func GetConstraintFromRow(rows *sql.Rows, r *RowCtx) *pb2.Table {
 	sp := pb2.Constraint{}
-	args := context.([]interface{})
-	consColMap := args[1].(map[string]*pb2.Constraint)
-	dbType := ""
-
-	if len(args) > 2 {
-		dbType = args[2].(string)
-	}
+	consColMap := r.Constraints
+	dbType := r.DbType
 
 	var rn int32
 	var col string
@@ -881,9 +896,7 @@ func GetConstraintFromRow(rows *sql.Rows, context interface{}) *pb2.Table {
 		consColMap[consKey] = &sp
 	}
 
-	tbls := args[0].(map[string]*pb2.Table)
-
-	tsp, ok := tbls[*sp.TableName]
+	tsp, ok := r.Tables[*sp.TableName]
 	if ok {
 		if !constraintExists {
 			tsp.Constraints = append(tsp.Constraints, &sp)
@@ -894,9 +907,9 @@ func GetConstraintFromRow(rows *sql.Rows, context interface{}) *pb2.Table {
 }
 
 // GetProcedureFromRow -
-func GetProcedureFromRow(rows *sql.Rows, context interface{}) *pb2.StoredProcedure {
+func GetProcedureFromRow(rows *sql.Rows, r *RowCtx) *pb2.StoredProcedure {
 	sp := pb2.StoredProcedure{}
-	schemaName := context.(string)
+	schemaName := r.SchemaName
 
 	err := rows.Scan(&sp.Name, &sp.Definition, &sp.Declaration, &sp.DropDeclaration, &sp.NumParams)
 	if err != nil {
@@ -923,8 +936,7 @@ func GetProcedureFromRow(rows *sql.Rows, context interface{}) *pb2.StoredProcedu
 }
 
 // GetProcedureParamsFromRow -
-func GetProcedureParamsFromRow(rows *sql.Rows, context interface{}) interface{} {
-	args := context.([]interface{})
+func GetProcedureParamsFromRow(rows *sql.Rows, r *RowCtx) interface{} {
 	pgsa := pb2.StoredProcedureParam{}
 
 	var (
@@ -945,7 +957,7 @@ func GetProcedureParamsFromRow(rows *sql.Rows, context interface{}) interface{} 
 	}
 
 	if dtyp == "PG" {
-		spName := args[0].(string)
+		spName := r.ProcName
 		columns := make([]*pb2.StoredProcedureParam, 0)
 
 		ar := strings.Split(name.String, ",")
@@ -1005,7 +1017,7 @@ func GetProcedureParamsFromRow(rows *sql.Rows, context interface{}) interface{} 
 }
 
 // GetViewFromRow -
-func GetViewFromRow(rows *sql.Rows, context interface{}) *pb2.View {
+func GetViewFromRow(rows *sql.Rows, _ *RowCtx) *pb2.View {
 	sp := pb2.View{}
 
 	err := rows.Scan(&sp.Name, &sp.Definition)

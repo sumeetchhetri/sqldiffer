@@ -29,7 +29,7 @@ func (db *SqlsTrigger) GenerateDel(tr *pb2.Trigger, context interface{}) string 
 }
 
 // Query - DML triggers on tables of the default schema
-func (db *SqlsTrigger) Query(context interface{}) string {
+func (db *SqlsTrigger) Query(q *c.QueryCtx) string {
 	return `SELECT tr.name, t.name, '', '', '', '', m.definition
 		FROM sys.triggers tr
 		JOIN sys.tables t ON t.object_id = tr.parent_id
@@ -39,12 +39,12 @@ func (db *SqlsTrigger) Query(context interface{}) string {
 }
 
 // FromResult -
-func (db *SqlsTrigger) FromResult(rows *sql.Rows, context interface{}) *pb2.Trigger {
-	return c.GetTriggerFromRow(rows, context)
+func (db *SqlsTrigger) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.Trigger {
+	return c.GetTriggerFromRow(rows, r)
 }
 
 // DefineQuery -
-func (db *SqlsTrigger) DefineQuery(context interface{}) string {
+func (db *SqlsTrigger) DefineQuery(q *c.QueryCtx) string {
 	return ""
 }
 

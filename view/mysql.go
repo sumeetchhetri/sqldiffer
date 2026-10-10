@@ -27,12 +27,12 @@ func (db *MysqlView) GenerateDel(vw *pb2.View, context interface{}) string {
 }
 
 // Query - the server qualifies every reference with the source database name; strip it
-func (db *MysqlView) Query(context interface{}) string {
+func (db *MysqlView) Query(q *c.QueryCtx) string {
 	return "SELECT table_name, REPLACE(view_definition, CONCAT('`', DATABASE(), '`.'), '')" + `
 		FROM information_schema.views WHERE table_schema = DATABASE() ORDER BY table_name`
 }
 
 // FromResult -
-func (db *MysqlView) FromResult(rows *sql.Rows, context interface{}) *pb2.View {
-	return c.GetViewFromRow(rows, context)
+func (db *MysqlView) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.View {
+	return c.GetViewFromRow(rows, r)
 }

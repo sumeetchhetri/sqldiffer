@@ -2,7 +2,6 @@ package constraint
 
 import (
 	sql "database/sql"
-	"fmt"
 	"strings"
 
 	c "github.com/sumeetchhetri/sqldiffer/common"
@@ -29,15 +28,9 @@ func (db *OrclConstraint) GenerateDel(cn *pb2.Constraint, context interface{}) s
 	return "\nALTER TABLE " + c.OrQuoteIdent(*cn.TableName) + " DROP CONSTRAINT " + c.OrQuoteIdent(*cn.Name) + ";\n"
 }
 
-// CountQuery -
-func (db *OrclConstraint) CountQuery(context interface{}) string {
-	return "select count(1) FROM user_constraints"
-}
-
 // Query - one row per constraint; system NOT NULL checks are column nullability, not constraints
-func (db *OrclConstraint) Query(context interface{}) string {
-	args := context.([]interface{})
-	return fmt.Sprintf(`SELECT * FROM (
+func (db *OrclConstraint) Query(q *c.QueryCtx) string {
+	return `SELECT * FROM (
 		SELECT con.table_name tname, con.constraint_name cname,
 			CASE con.constraint_type
 				WHEN 'P' THEN 'PRIMARY KEY (' || cols.qlist || ')'
@@ -63,12 +56,12 @@ func (db *OrclConstraint) Query(context interface{}) string {
 			AND NOT (con.constraint_type = 'C' AND con.generated = 'GENERATED NAME'
 				AND con.search_condition_vc = '"' || cols.plain || '" IS NOT NULL')
 		ORDER BY con.table_name, con.constraint_name
-	) OFFSET %d ROWS FETCH NEXT %d ROWS ONLY`, args[0].(int), args[1].(int))
+	)`
 }
 
 // FromResult -
-func (db *OrclConstraint) FromResult(rows *sql.Rows, context interface{}) *pb2.Table {
-	return c.GetConstraintFromRow(rows, context)
+func (db *OrclConstraint) FromResult(rows *sql.Rows, r *c.RowCtx) *pb2.Table {
+	return c.GetConstraintFromRow(rows, r)
 }
 
 // GenerateRename - RENAME CONSTRAINT leaves a PRIMARY KEY/UNIQUE backing index under its old name;

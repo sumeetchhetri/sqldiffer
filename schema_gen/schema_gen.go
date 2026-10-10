@@ -294,6 +294,11 @@ func generateSchema(action *c.SchemaDiffAction) *pb2.Db {
 	return &tdb
 }
 
+// queryCtx - the catalog query parameters every query of one schema extraction shares
+func queryCtx(tdb *pb2.Db) *c.QueryCtx {
+	return &c.QueryCtx{DbName: tdb.GetName(), SchemaName: tdb.GetSchemaName(), Version: tdb.GetVersion()}
+}
+
 func getConn(action *c.SchemaDiffAction) *sql.DB {
 	url := action.Db.GenerateURL(action)
 	db, err := sql.Open(*action.DatabaseType, url)
@@ -314,17 +319,8 @@ func objectifyStoredProcedures(action *c.SchemaDiffAction, tdb *pb2.Db, wg *sync
 
 	db := getConn(action)
 
-	cntxt := make([]interface{}, 0)
-	cntxt = append(cntxt, *tdb.Name)
-	if tdb.Version == nil {
-		cntxt = append(cntxt, "")
-	} else {
-		cntxt = append(cntxt, *tdb.Version)
-	}
-
 	qt1 := time.Now()
-	//fmt.Println(action.StoredProcedure.Query(*tdb.Name))
-	rows, err := db.Query(action.StoredProcedure.Query(cntxt))
+	rows, err := db.Query(action.StoredProcedure.Query(queryCtx(tdb)))
 	if err != nil {
 		if strings.Contains(err.Error(), " is an aggregate function") {
 			c.Warn("Error querying StoredProcedures", err)
@@ -341,7 +337,7 @@ func objectifyStoredProcedures(action *c.SchemaDiffAction, tdb *pb2.Db, wg *sync
 		if tdb.SchemaName != nil {
 			schn = *tdb.SchemaName
 		}
-		tsp := action.StoredProcedure.FromResult(rows, schn)
+		tsp := action.StoredProcedure.FromResult(rows, &c.RowCtx{SchemaName: schn})
 		if strings.Index(*tsp.Name, "\"") == 0 {
 			*tsp.Name = (*tsp.Name)[1 : len(*tsp.Name)-1]
 		}
@@ -379,13 +375,11 @@ func objectifyStoredProcedures(action *c.SchemaDiffAction, tdb *pb2.Db, wg *sync
 		for _, tsp := range tdb.StoredProcs {
 			//fmt.Printf("Objectifying procedure %s\n", *tsp.Name)
 
-			cntxt := make([]interface{}, 0)
-			cntxt = append(cntxt, *tsp.Name)
-			cntxt = append(cntxt, *tsp.NumParams)
-			cntxt = append(cntxt, *tdb.Name)
+			q := queryCtx(tdb)
+			q.ProcName, q.NumParams = *tsp.Name, *tsp.NumParams
 
 			qt1 := time.Now()
-			rows, err := db.Query(action.StoredProcedureParam.Query(cntxt))
+			rows, err := db.Query(action.StoredProcedureParam.Query(q))
 			if err != nil {
 				c.Fatal("Error querying StoredProcedureParams", err)
 			}
@@ -394,7 +388,7 @@ func objectifyStoredProcedures(action *c.SchemaDiffAction, tdb *pb2.Db, wg *sync
 			qt += qt2.Sub(qt1).Nanoseconds()
 
 			for rows.Next() {
-				tmp := action.StoredProcedureParam.FromResult(rows, cntxt)
+				tmp := action.StoredProcedureParam.FromResult(rows, &c.RowCtx{ProcName: *tsp.Name})
 				switch tmp.(type) {
 				case []*pb2.StoredProcedureParam:
 					spParamCount += len(tmp.([]*pb2.StoredProcedureParam))
@@ -432,65 +426,41 @@ func objectifyStoredProcedures(action *c.SchemaDiffAction, tdb *pb2.Db, wg *sync
 			}*/
 		}
 	} else {
-		start := 0
-		size := 5000
-		for {
-			count := 0
+		qt1 := time.Now()
+		rows, err := db.Query(action.StoredProcedureParam.Query(queryCtx(tdb)))
+		if err != nil {
+			c.Fatal("Error querying StoredProcedureParams", err)
+		}
+		qt += time.Since(qt1).Nanoseconds()
 
-			cntxt := make([]interface{}, 0)
-			cntxt = append(cntxt, start)
-			cntxt = append(cntxt, size)
-			cntxt = append(cntxt, *tdb.Name)
-
-			qt1 := time.Now()
-			rows, err := db.Query(action.StoredProcedureParam.Query(cntxt))
-			if err != nil {
-				c.Fatal("Error querying StoredProcedureParams", err)
-			}
-			qt2 := time.Now()
-
-			qt += qt2.Sub(qt1).Nanoseconds()
-
-			cntxt = make([]interface{}, 0)
-			cntxt = append(cntxt, "")
-			cntxt = append(cntxt, 0)
-			for rows.Next() {
-				count++
-				tmp := action.StoredProcedureParam.FromResult(rows, cntxt)
-				switch tmp.(type) {
-				case []*pb2.StoredProcedureParam:
-					spplst := tmp.([]*pb2.StoredProcedureParam)
-					for _, spp := range spplst {
-						tsp, ok := action.Procs[*spp.ProcName]
-						if ok {
-							spParamCount += len(spplst)
-							tsp.Params = append(tsp.Params, spp)
-						}
-					}
-				case *pb2.StoredProcedureParam:
-					spp := tmp.(*pb2.StoredProcedureParam)
+		for rows.Next() {
+			tmp := action.StoredProcedureParam.FromResult(rows, &c.RowCtx{})
+			switch tmp.(type) {
+			case []*pb2.StoredProcedureParam:
+				spplst := tmp.([]*pb2.StoredProcedureParam)
+				for _, spp := range spplst {
 					tsp, ok := action.Procs[*spp.ProcName]
 					if ok {
-						spParamCount++
+						spParamCount += len(spplst)
 						tsp.Params = append(tsp.Params, spp)
 					}
 				}
+			case *pb2.StoredProcedureParam:
+				spp := tmp.(*pb2.StoredProcedureParam)
+				tsp, ok := action.Procs[*spp.ProcName]
+				if ok {
+					spParamCount++
+					tsp.Params = append(tsp.Params, spp)
+				}
 			}
-			err = rows.Err()
-			if err != nil {
-				c.Fatal("Error fetching StoredProcedureParam details from database", err)
-			}
+		}
+		if err = rows.Err(); err != nil {
+			c.Fatal("Error fetching StoredProcedureParam details from database", err)
+		}
+		rows.Close()
 
-			for _, tsp := range tdb.StoredProcs {
-				tsp.NumParams = proto.Int32(int32(len(tsp.Params)))
-			}
-
-			if count == 0 || count < size {
-				break
-			}
-			start += count
-
-			defer rows.Close()
+		for _, tsp := range tdb.StoredProcs {
+			tsp.NumParams = proto.Int32(int32(len(tsp.Params)))
 		}
 	}
 	fmt.Printf("Total stored procedure parameters = %d, Query time = %ds, Total time = %ds\n", spParamCount, qt/fc, time.Since(st).Nanoseconds()/fc)
@@ -530,14 +500,14 @@ func objectifyViews(action *c.SchemaDiffAction, tdb *pb2.Db, wg *sync.WaitGroup)
 
 	db := getConn(action)
 
-	rows, err := db.Query(action.View.Query(*tdb.Name))
+	rows, err := db.Query(action.View.Query(queryCtx(tdb)))
 	if err != nil {
 		c.Fatal("Error querying Views", err)
 	}
 	qt := time.Since(st).Nanoseconds()
 
 	for rows.Next() {
-		tvw := action.View.FromResult(rows, nil)
+		tvw := action.View.FromResult(rows, &c.RowCtx{})
 		if tvw.Definition != nil && tdb.SchemaName != nil {
 			*tvw.Definition = strings.Replace(*tvw.Definition, "\""+*tdb.SchemaName+"\".", "", -1)
 			//*tvw.Definition = strings.Replace(*tvw.Definition, *tdb.SchemaName+".", "", -1)
@@ -561,15 +531,7 @@ func objectifyViews(action *c.SchemaDiffAction, tdb *pb2.Db, wg *sync.WaitGroup)
 func objectifySequences(action *c.SchemaDiffAction, tdb *pb2.Db, ch chan int) {
 	st := time.Now()
 
-	cntxt := make([]interface{}, 0)
-	cntxt = append(cntxt, *tdb.Name)
-	if tdb.Version == nil {
-		cntxt = append(cntxt, "")
-	} else {
-		cntxt = append(cntxt, *tdb.Version)
-	}
-
-	query := action.Sequence.Query(cntxt)
+	query := action.Sequence.Query(queryCtx(tdb))
 	if query == "" {
 		ch <- 1
 		return
@@ -583,22 +545,15 @@ func objectifySequences(action *c.SchemaDiffAction, tdb *pb2.Db, ch chan int) {
 	}
 	qtd := time.Since(st).Nanoseconds()
 
-	uniqViewMap := make(map[string]*pb2.Sequence)
 	for rows.Next() {
-		tvw := action.Sequence.FromResult(rows, &uniqViewMap)
+		tvw := action.Sequence.FromResult(rows, &c.RowCtx{})
 		if tvw == nil {
 			continue
 		}
 
-		cntxt := make([]interface{}, 0)
-		cntxt = append(cntxt, *tvw.Name)
-		if tdb.Version == nil {
-			cntxt = append(cntxt, "")
-		} else {
-			cntxt = append(cntxt, *tdb.Version)
-		}
-
-		cacheValQ := action.Sequence.ExQuery(cntxt)
+		q := queryCtx(tdb)
+		q.ObjectName = *tvw.Name
+		cacheValQ := action.Sequence.ExQuery(q)
 		if cacheValQ != "" {
 			qt1 := time.Now()
 			crows, err := db.Query(cacheValQ)
@@ -642,18 +597,14 @@ func objectifyTables(action *c.SchemaDiffAction, tdb *pb2.Db, wg *sync.WaitGroup
 
 	db := getConn(action)
 
-	cntxt := make([]interface{}, 0)
-	cntxt = append(cntxt, action.SchemaName)
-	cntxt = append(cntxt, *tdb.Name)
-
-	rows, err := db.Query(action.Table.Query(cntxt))
+	rows, err := db.Query(action.Table.Query(queryCtx(tdb)))
 	if err != nil {
 		c.Fatal("Error querying Tables", err)
 	}
 	qt := time.Since(st).Nanoseconds()
 
 	for rows.Next() {
-		tbl := action.Table.FromResult(rows, nil)
+		tbl := action.Table.FromResult(rows, &c.RowCtx{})
 		tdb.Tables = append(tdb.Tables, tbl)
 		action.Tables[*tbl.Name] = tbl
 	}
@@ -728,112 +679,53 @@ func objectifyTables(action *c.SchemaDiffAction, tdb *pb2.Db, wg *sync.WaitGroup
 
 func objectifyColumns(tdb *pb2.Db, action *c.SchemaDiffAction, ch chan int) {
 	st := time.Now()
-	start := 0
-	size := 10000
 	columnCount := 0
-	qtd := time.Duration(0).Nanoseconds()
 
 	db := getConn(action)
-	for {
-		count := 0
-
-		cntxt := make([]interface{}, 0)
-		cntxt = append(cntxt, start)
-		cntxt = append(cntxt, size)
-		cntxt = append(cntxt, *tdb.Name)
-
-		qt1 := time.Now()
-		rows, err := db.Query(action.Column.Query(cntxt))
-		if err != nil {
-			c.Fatal("Error querying Columns", err)
-		}
-		qt2 := time.Now()
-
-		qtd += qt2.Sub(qt1).Nanoseconds()
-
-		for rows.Next() {
-			//columnCount++
-			count++
-			tsp := action.Column.FromResult(rows, action.Tables)
-			if tsp != nil {
-				columnCount++
-				_, ok := action.Tables[*tsp.Name]
-				if !ok {
-					//fmt.Printf("Objectifying table %s", *tsp.Name)
-					action.Tables[*tsp.Name] = tsp
-				}
-			}
-		}
-		err = rows.Err()
-		if err != nil {
-			c.Fatal("Error fetching Column details from database", err)
-		}
-
-		if count == 0 || count < size {
-			break
-		}
-		start += count
-
-		rows.Close()
-	}
-
 	defer db.Close()
+	rows, err := db.Query(action.Column.Query(queryCtx(tdb)))
+	if err != nil {
+		c.Fatal("Error querying Columns", err)
+	}
+	qtd := time.Since(st).Nanoseconds()
+
+	rc := &c.RowCtx{Tables: action.Tables}
+	for rows.Next() {
+		if tsp := action.Column.FromResult(rows, rc); tsp != nil {
+			columnCount++
+		}
+	}
+	if err = rows.Err(); err != nil {
+		c.Fatal("Error fetching Column details from database", err)
+	}
+	rows.Close()
+
 	ch <- 1
 	fmt.Printf("Total table columns = %d, Query time = %ds, Total time = %ds\n", columnCount, qtd/fc, time.Since(st).Nanoseconds()/fc)
 }
 
 func objectifyConstraints(tdb *pb2.Db, action *c.SchemaDiffAction, ch chan int) {
 	st := time.Now()
-	start := 0
-	size := 2000
 	columnCount := 0
-	qtd := time.Duration(0).Nanoseconds()
 
 	db := getConn(action)
-	for {
-		count := 0
-
-		cntxt := make([]interface{}, 0)
-		cntxt = append(cntxt, start)
-		cntxt = append(cntxt, size)
-		cntxt = append(cntxt, *tdb.Name)
-
-		qt1 := time.Now()
-		rows, err := db.Query(action.Constraint.Query(cntxt))
-		if err != nil {
-			c.Fatal("Error querying Constraints", err)
-		}
-		qt2 := time.Now()
-
-		qtd += qt2.Sub(qt1).Nanoseconds()
-
-		cntxt1 := make([]interface{}, 0)
-		cntxt1 = append(cntxt1, action.Tables)
-		cntxt1 = append(cntxt1, action.Constraints)
-
-		for rows.Next() {
-			//columnCount++
-			count++
-			tsp := action.Constraint.FromResult(rows, cntxt1)
-			if tsp != nil {
-				columnCount++
-				//fmt.Printf("Objectifying constraint %s\n", *tsp.Name)
-			}
-		}
-		err = rows.Err()
-		if err != nil {
-			c.Fatal("Error fetching Constraint details from database", err)
-		}
-
-		if count == 0 || count < size {
-			break
-		}
-		start += count
-
-		rows.Close()
-	}
-
 	defer db.Close()
+	rows, err := db.Query(action.Constraint.Query(queryCtx(tdb)))
+	if err != nil {
+		c.Fatal("Error querying Constraints", err)
+	}
+	qtd := time.Since(st).Nanoseconds()
+
+	rc := &c.RowCtx{Tables: action.Tables, Constraints: action.Constraints}
+	for rows.Next() {
+		if tsp := action.Constraint.FromResult(rows, rc); tsp != nil {
+			columnCount++
+		}
+	}
+	if err = rows.Err(); err != nil {
+		c.Fatal("Error fetching Constraint details from database", err)
+	}
+	rows.Close()
 
 	ch <- 1
 	fmt.Printf("Total table constraints = %d, Query time = %ds, Total time = %ds\n", columnCount, qtd/fc, time.Since(st).Nanoseconds()/fc)
@@ -846,10 +738,8 @@ func objectifyIndexes(tdb *pb2.Db, action *c.SchemaDiffAction, ch chan int) {
 
 	db := getConn(action)
 
-	cntxt := make([]interface{}, 0)
-
 	qt1 := time.Now()
-	rows, err := db.Query(action.Index.Query(cntxt))
+	rows, err := db.Query(action.Index.Query(queryCtx(tdb)))
 	if err != nil {
 		c.Fatal("Error querying Indexes", err)
 	}
@@ -860,10 +750,7 @@ func objectifyIndexes(tdb *pb2.Db, action *c.SchemaDiffAction, ch chan int) {
 	for rows.Next() {
 		indxCount++
 
-		cntxt1 := make([]interface{}, 0)
-		cntxt1 = append(cntxt1, action.Indexess)
-
-		tvw := action.Index.FromResult(rows, cntxt1)
+		tvw := action.Index.FromResult(rows, &c.RowCtx{Indexes: action.Indexess})
 		if tvw.Definition != nil && tdb.SchemaName != nil {
 			*tvw.Definition = strings.Replace(*tvw.Definition, "\""+*tdb.SchemaName+"\".", "", -1)
 			// pg_get_indexdef always schema-qualifies the table ("ON public.t"); make it target-schema neutral
@@ -872,7 +759,7 @@ func objectifyIndexes(tdb *pb2.Db, action *c.SchemaDiffAction, ch chan int) {
 		}
 		//fmt.Printf("Objectifying index %s\n", *tvw.Name)
 		// one row per index column (Oracle): later rows were merged into the first by FromResult
-		ikey := *tvw.TableName + "\x00" + *tvw.Name
+		ikey := c.Key(*tvw.TableName, *tvw.Name)
 		if _, ok := action.Indexess[ikey]; !ok {
 			action.Indexess[ikey] = tvw
 			action.Indexes[*tvw.TableName] = append(action.Indexes[*tvw.TableName], tvw)
@@ -896,7 +783,7 @@ func objectifyTriggers(action *c.SchemaDiffAction, tdb *pb2.Db, wg *sync.WaitGro
 
 	db := getConn(action)
 
-	rows, err := db.Query(action.Trigger.Query(*tdb.Name))
+	rows, err := db.Query(action.Trigger.Query(queryCtx(tdb)))
 	if err != nil {
 		c.Fatal("Error querying Triggers", err)
 	}
@@ -905,7 +792,7 @@ func objectifyTriggers(action *c.SchemaDiffAction, tdb *pb2.Db, wg *sync.WaitGro
 	trgCount := 0
 	for rows.Next() {
 		trgCount++
-		tvw := action.Trigger.FromResult(rows, nil)
+		tvw := action.Trigger.FromResult(rows, &c.RowCtx{})
 		if tdb.SchemaName != nil {
 			*tvw.Definition = strings.Replace(*tvw.Definition, "\""+*tdb.SchemaName+"\".", "", -1)
 			//*tvw.Definition = strings.Replace(*tvw.Definition, *tdb.SchemaName+".", "", -1)
@@ -917,7 +804,7 @@ func objectifyTriggers(action *c.SchemaDiffAction, tdb *pb2.Db, wg *sync.WaitGro
 
 		//fmt.Printf("Objectifying trigger %s\n", *tvw.Name)
 
-		spl := action.Trigger.DefineQuery(*tvw.Function)
+		spl := action.Trigger.DefineQuery(&c.QueryCtx{ObjectName: *tvw.Function})
 		if spl != "" {
 			qt1 := time.Now()
 			rows, err := db.Query(spl)
