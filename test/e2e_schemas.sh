@@ -17,7 +17,8 @@ postgres)
   # gen <db> <file> [schemas]
   gen() { "$BIN/schema_gen" -t postgres -i "$PGHOST" -p "$PGPORT" -u "$PGUSER" -n "$1" --schemas=all -f "$2" >/dev/null; }
   apply() { e_apply $tgt "$1"; }
-  dump_src() { e_dump $src | sed -E 's/\bapp\b/app_stg/g'; }
+  # perl, not sed: BSD sed (macOS) has no \b
+  dump_src() { e_dump $src | perl -pe 's/\bapp\b/app_stg/g'; }
   dump_tgt() { e_dump $tgt; }
   dbargs="-t postgres -m $tgt"
   ;;
