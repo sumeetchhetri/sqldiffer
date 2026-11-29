@@ -1,0 +1,43 @@
+/* Site theme. Ink #111827, signal #2563EB (light) and #60A5FA (on dark), paper #F3F5F9.
+   The --ifm-color-primary-* shades are +/-10/15/30 % lightness steps of signal.
+   Contrast (WCAG): link text = primary-darkest #1042AE on white 8.7:1; primary buttons: white on #2563EB 5.2:1,
+   ink on #60A5FA 7.0:1. System font stacks only: no web fonts are fetched. */
+:root {
+  --sqld-ink: #111827;
+  --sqld-paper: #f3f5f9;
+
+  --ifm-color-primary: #2563eb;
+  --ifm-color-primary-dark: #1554e0;
+  --ifm-color-primary-darker: #1350d4;
+  --ifm-color-primary-darkest: #1042ae;
+  --ifm-color-primary-light: #3e75ed;
+  --ifm-color-primary-lighter: #4a7eee;
+  --ifm-color-primary-lightest: #7098f2;
+  --ifm-link-color: var(--ifm-color-primary-darkest);
+  --ifm-font-family-base: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --ifm-font-family-monospace: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  --ifm-code-font-size: 92%;
+  --ifm-footer-background-color: var(--sqld-ink);
+  --sqld-hero-bg: var(--sqld-paper);
+  --sqld-card-border: var(--ifm-color-emphasis-300);
+}
+
+html[data-theme='dark'] {
+  --ifm-color-primary: #60a5fa;
+  --ifm-color-primary-dark: #3e92f9;
+  --ifm-color-primary-darker: #2e89f8;
+  --ifm-color-primary-darkest: #076deb;
+  --ifm-color-primary-light: #82b8fb;
+  --ifm-color-primary-lighter: #92c1fc;
+  --ifm-color-primary-lightest: #c5defd;
+  --ifm-link-color: var(--ifm-color-primary);
+  --ifm-background-color: var(--sqld-ink);
+  --ifm-navbar-background-color: var(--sqld-ink);
+  --ifm-footer-background-color: var(--sqld-ink);
+  --sqld-hero-bg: #0b1220;
+}
+
+html[data-theme='dark'] .button--primary,
+html[data-theme='dark'] .button--primary:hover {
+  color: var(--sqld-ink);
+}

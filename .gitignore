@@ -4,3 +4,6 @@ cmds
 .vscode/*
 bin/
 sqldiffer-deltas/
+!website/package.json
+!website/package-lock.json
+!_category_.json

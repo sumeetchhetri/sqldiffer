@@ -1,0 +1,53 @@
+.hero {
+  background: var(--sqld-hero-bg);
+  padding: 4rem 0 3rem;
+}
+.title {
+  margin-bottom: 1rem;
+  line-height: 0;
+}
+.logo {
+  height: 5rem;
+  width: auto;
+}
+.lead {
+  font-size: 1.25rem;
+  max-width: 46rem;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-top: 1.5rem;
+}
+.section {
+  padding: 2.5rem 0 1rem;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 1rem;
+}
+.card {
+  border: 1px solid var(--sqld-card-border);
+  border-radius: 8px;
+  padding: 1rem 1.25rem;
+  display: flex;
+  flex-direction: column;
+}
+.card p {
+  flex: 1;
+}
+.tableWrap {
+  overflow-x: auto;
+}
+.table {
+  display: table;
+  width: 100%;
+}
+.table th[scope='row'] {
+  white-space: nowrap;
+}
+.sources {
+  font-size: 0.875rem;
+}

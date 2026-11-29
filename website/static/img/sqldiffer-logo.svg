@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="260" height="64" viewBox="0 0 130 32" role="img" aria-label="sqldiffer">
+  <g fill="none" stroke-width="2.4" stroke-linejoin="round">
+    <rect x="2" y="6" width="13" height="20" rx="2.5" stroke="#111827"/>
+    <path d="M2 12.5h13M2 19h13" stroke="#111827"/>
+    <rect x="21" y="6" width="13" height="20" rx="2.5" stroke="#2563eb" fill="#2563eb" fill-opacity="0.15"/>
+    <path d="M21 12.5h13M21 19h13" stroke="#2563eb"/>
+  </g>
+  <path d="M15.5 16h5M18.2 13.3 21 16l-2.8 2.7" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="40" y="22.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="17" font-weight="700" fill="#111827">sql<tspan fill="#2563eb">differ</tspan></text>
+</svg>
