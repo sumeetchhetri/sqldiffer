@@ -26,15 +26,16 @@ e_diffargs() { echo "-t sqlserver -m $1"; }
 e_apply() { _sqlcmd "$1" <"$2" >/dev/null; }
 e_preamble_filter() { grep -v '^GO$\|^SET ANSI_NULLS ON$\|^SET QUOTED_IDENTIFIER ON$'; }
 # Catalog listing of the default schema; system-generated constraint names (PK__t__hash) normalised.
-# -y 0 keeps long values (module definitions) whole
+# -y 0 keeps long values (module definitions) whole; it also drops column headers, and sqlcmd 18.x
+# rejects it combined with -h
 e_dump() {
-  _sqlcmd "$1" -h -1 -y 0 <<'SQL' | sed -E 's/(PK|UQ|FK|DF|CK)__[A-Za-z0-9_]*__[0-9A-F]{8,16}/\1__SYS/g; s/[[:space:]]+$//; /^$/d'
+  _sqlcmd "$1" -y 0 <<'SQL' | sed -E 's/(PK|UQ|FK|DF|CK)__[A-Za-z0-9_]*__[0-9A-F]{8,16}/\1__SYS/g; s/[[:space:]]+$//; /^$/d'
 SET NOCOUNT ON;
 SELECT 'COL|' + t.name + '|' + c.name + '|' + TYPE_NAME(c.user_type_id) + '|' + CAST(c.max_length AS varchar(10)) + '|'
   + CAST(c.precision AS varchar(10)) + '|' + CAST(c.scale AS varchar(10)) + '|' + CAST(c.is_nullable AS varchar(1)) + '|'
   + CAST(c.is_identity AS varchar(1))
 FROM sys.columns c JOIN sys.tables t ON t.object_id = c.object_id WHERE t.schema_id = SCHEMA_ID();
-SELECT 'KEY|' + t.name + '|' + kc.name + '|' + kc.type + '|' + CAST(i.type AS varchar(2)) + '|'
+SELECT 'KEY|' + t.name + '|' + kc.name + '|' + (kc.type COLLATE DATABASE_DEFAULT) + '|' + CAST(i.type AS varchar(2)) + '|'
   + (SELECT STRING_AGG(CAST(col.name AS nvarchar(max)), ',') WITHIN GROUP (ORDER BY ic.key_ordinal)
      FROM sys.index_columns ic JOIN sys.columns col ON col.object_id = ic.object_id AND col.column_id = ic.column_id
      WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal > 0)
@@ -61,7 +62,7 @@ SELECT 'SEQ|' + name + '|' + CAST(increment AS varchar(40)) + '|' + CAST(minimum
   + CAST(maximum_value AS varchar(40)) + '|' + CAST(is_cycling AS varchar(1)) + '|' + CAST(is_cached AS varchar(1)) + '|'
   + ISNULL(CAST(cache_size AS varchar(20)), '')
 FROM sys.sequences WHERE schema_id = SCHEMA_ID();
-SELECT 'MOD|' + o.type + '|' + o.name + '|' + REPLACE(REPLACE(m.definition, CHAR(13), ' '), CHAR(10), ' ')
+SELECT 'MOD|' + (o.type COLLATE DATABASE_DEFAULT) + '|' + o.name + '|' + REPLACE(REPLACE(m.definition, CHAR(13), ' '), CHAR(10), ' ')
 FROM sys.sql_modules m JOIN sys.objects o ON o.object_id = m.object_id WHERE o.schema_id = SCHEMA_ID();
 GO
 SQL
