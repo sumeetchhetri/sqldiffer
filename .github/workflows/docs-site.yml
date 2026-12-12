@@ -65,7 +65,8 @@ jobs:
             export SQLDIFFER_SITE_BASE="${PAGES_BASE_PATH}/"
           fi
           # Downloads name the newest release tag, if there is one (else they link to the latest release).
-          latest=$(git tag --list '[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+          # Releases are tagged X.Y from 2.0 on; the older X.Y.Z tags still count, and sort below 2.0.
+          latest=$(git tag --list '[0-9]*.[0-9]*' --sort=-v:refname | grep -E '^[0-9]+\.[0-9]+(\.[0-9]+)?$' | head -n 1 || true)
           if [ -n "$latest" ]; then
             export SQLDIFFER_RELEASE_VERSION="$latest"
           fi

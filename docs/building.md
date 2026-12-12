@@ -81,5 +81,5 @@ forward diff must contain.
 |---|---|
 | `ci-linux.yml`, `ci-macos.yml`, `ci-win.yml` | Build on each platform |
 | `e2e.yml` | `go vet`, `go test`, and the convergence tests on PostgreSQL 12/16/17, MySQL 8.0/8.4, MariaDB 10.11/11.4, Oracle 23ai Free and SQL Server 2022 |
-| `ci-release.yml` | On a version tag (`X.Y.Z`): builds every platform and attaches the zips to the GitHub release |
+| `ci-release.yml` | On a version tag (`X.Y`, e.g. `2.0`): builds every platform and attaches the zips to the GitHub release |
 | `docs-site.yml` | Builds this documentation site; deploys it to GitHub Pages from `master` |
