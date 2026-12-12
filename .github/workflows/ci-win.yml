@@ -14,80 +14,54 @@ jobs:
       matrix:
         os: [windows-latest]
     steps:
-    - uses: actions/checkout@v2
-    - uses: actions/setup-go@v2
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
       with:
-        stable: 'false'
-        go-version: '1.21' # The Go version to download (if necessary) and use.
-    - run: |
-        go version
-        go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.26
-    - name: Set Env
-      env:
-        ACTIONS_ALLOW_UNSECURE_COMMANDS: true
-      run: |
-        echo "::set-env name=GOPATH::$(go env GOPATH)"
-        echo "::add-path::$(go env GOPATH)/bin"
-        echo "::add-path::C:\msys64\mingw64\bin"
-        echo "::add-path::C:\msys64\usr\bin"
-        echo "::add-path::C:\temp"
-        echo "::add-path::D:\a\sqldiffer\sqldiffer\bin"
+        go-version: '1.22'
+    # The generated protos are checked in, so neither protoc nor make is needed here; the runner images
+    # no longer reliably ship unzip/make on PATH, and ::add-path::/::set-env:: are gone.
     - name: Build without oracle
+      env:
+        CGO_ENABLED: '0'
       run: |
-        cd c:\temp
-        curl --silent -OL https://github.com/protocolbuffers/protobuf/releases/download/v3.19.1/protoc-3.19.1-win64.zip
-        unzip -qq protoc-3.19.1-win64.zip
-        cp c:\temp\bin\protoc.exe c:\temp
-        cd D:\a\sqldiffer\sqldiffer
-        make all_wo_orcl
+        go version
+        go build -tags nooracle -ldflags="-s -w" -o bin\schema_gen.exe ./schema_gen
+        go build -tags nooracle -ldflags="-s -w" -o bin\diff_gen.exe ./diff_gen
         dir bin
-        cd bin
-        mv schema_gen schema_gen.exe
-        mv diff_gen diff_gen.exe
-        dir D:\a\sqldiffer\sqldiffer\bin
     - name: Test schema_gen without oracle
       shell: cmd
-      run: |
-        schema_gen.exe --help
+      run: bin\schema_gen.exe --help
     - name: Test diff_gen without oracle
       shell: cmd
+      run: bin\diff_gen.exe --help
+    - name: Install Oracle Instant Client
       run: |
-        diff_gen.exe --help
-    - name: Set Env 2
-      env:
-        ACTIONS_ALLOW_UNSECURE_COMMANDS: true
-      run: |
-        echo "::add-path::C:\temp\basic\instantclient_21_3"
-        echo "::add-path::C:\Strawberry\perl\bin"
-        echo '::set-env name=CGO_CFLAGS::-IC:\temp\basic\instantclient_21_3\sdk\include'
-        echo '::set-env name=CGO_LDFLAGS::-LC:\temp\basic\instantclient_21_3\sdk\lib\msvc -lstdc++ -loci'
-        echo '::set-env name=PKG_CONFIG_PATH::C:\temp'
+        New-Item -ItemType Directory -Force c:\temp\basic | Out-Null
+        cd c:\temp
+        curl.exe --silent --fail -OL https://download.oracle.com/otn_software/nt/instantclient/213000/instantclient-basic-windows.x64-21.3.0.0.0.zip
+        curl.exe --silent --fail -OL https://download.oracle.com/otn_software/nt/instantclient/213000/instantclient-sdk-windows.x64-21.3.0.0.0.zip
+        Expand-Archive instantclient-basic-windows.x64-21.3.0.0.0.zip -DestinationPath c:\temp\basic
+        Expand-Archive instantclient-sdk-windows.x64-21.3.0.0.0.zip -DestinationPath c:\temp\sdk
+        Move-Item c:\temp\sdk\instantclient_21_3\sdk c:\temp\basic\instantclient_21_3\
+        Copy-Item "$env:GITHUB_WORKSPACE\oci8-win.pc" c:\temp\oci8.pc
+        "C:\temp\basic\instantclient_21_3" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+        "C:\Strawberry\perl\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+        "C:\msys64\mingw64\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+        "C:\Strawberry\c\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+        "CGO_CFLAGS=-IC:\temp\basic\instantclient_21_3\sdk\include" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+        "CGO_LDFLAGS=-LC:\temp\basic\instantclient_21_3\sdk\lib\msvc -lstdc++ -loci" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+        "PKG_CONFIG_PATH=C:\temp" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
     - name: Build with oracle
+      env:
+        CGO_ENABLED: '1'
       run: |
-        cd c:\temp
-        curl --silent -OL https://download.oracle.com/otn_software/nt/instantclient/213000/instantclient-basic-windows.x64-21.3.0.0.0.zip
-        curl --silent -OL https://download.oracle.com/otn_software/nt/instantclient/213000/instantclient-sdk-windows.x64-21.3.0.0.0.zip
-        mkdir basic
-        mv instantclient-basic-windows.x64-21.3.0.0.0.zip basic/
-        cd basic
-        unzip -qq instantclient-basic-windows.x64-21.3.0.0.0.zip
-        cd c:\temp
-        unzip -qq instantclient-sdk-windows.x64-21.3.0.0.0.zip
-        mv instantclient_21_3/sdk basic/instantclient_21_3/
-        cd D:\a\sqldiffer\sqldiffer
-        cp oci8-win.pc c:\temp\oci8.pc
-        git checkout schema_gen/schema_gen.go go.mod go.sum
-        make all
+        Get-Command gcc, pkg-config | Format-Table Name, Source
+        go build -ldflags="-s -w" -o bin\schema_gen.exe ./schema_gen
+        go build -ldflags="-s -w" -o bin\diff_gen.exe ./diff_gen
         dir bin
-        cd bin
-        mv schema_gen schema_gen.exe
-        mv diff_gen diff_gen.exe
-        dir D:\a\sqldiffer\sqldiffer\bin
     - name: Test schema_gen
       shell: cmd
-      run: |
-        schema_gen.exe --help
+      run: bin\schema_gen.exe --help
     - name: Test diff_gen
       shell: cmd
-      run: |
-        diff_gen.exe --help
+      run: bin\diff_gen.exe --help
