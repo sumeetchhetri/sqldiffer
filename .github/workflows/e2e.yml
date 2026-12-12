@@ -76,7 +76,9 @@ jobs:
     - name: Build
       run: CGO_ENABLED=0 go build -tags nooracle -o bin/ ./schema_gen ./diff_gen
     - name: Install client
-      run: sudo apt-get update -q && sudo apt-get install -y -q ${{ matrix.client }}
+      # --no-upgrade: the Ubuntu runner ships MySQL preinstalled, and upgrading mysql-client drags in a
+      # mysql-server upgrade whose postinst fails on the runner
+      run: sudo apt-get update -q && sudo apt-get install -y -q --no-upgrade ${{ matrix.client }} && mysql --version
     - name: Wait for server
       run: for i in $(seq 1 60); do mysql -h127.0.0.1 -uroot -proot -e 'select 1' && break; sleep 2; done
     - name: Convergence test
