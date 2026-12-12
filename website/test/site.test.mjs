@@ -19,16 +19,19 @@ test('siteEnv normalises the base path and accepts an empty one', () => {
   assert.equal(siteEnv({ SQLDIFFER_SITE_URL: 'https://sqldiffer.dev/' }).siteUrl, 'https://sqldiffer.dev');
 });
 
-test('siteEnv rejects a release that is not X.Y.Z', () => {
-  assert.equal(siteEnv({ SQLDIFFER_RELEASE_VERSION: '1.2.3' }).release, '1.2.3');
-  assert.throws(() => siteEnv({ SQLDIFFER_RELEASE_VERSION: 'v1.2' }));
+test('siteEnv accepts X.Y releases (and older X.Y.Z ones) and rejects anything else', () => {
+  assert.equal(siteEnv({ SQLDIFFER_RELEASE_VERSION: '2.0' }).release, '2.0');
+  assert.equal(siteEnv({ SQLDIFFER_RELEASE_VERSION: '1.0.4' }).release, '1.0.4');
+  assert.throws(() => siteEnv({ SQLDIFFER_RELEASE_VERSION: 'v2.0' }));
+  assert.throws(() => siteEnv({ SQLDIFFER_RELEASE_VERSION: '2' }));
+  assert.throws(() => siteEnv({ SQLDIFFER_RELEASE_VERSION: 'release-20250213112356' }));
 });
 
 test('assets match the names ci-release.yml uploads', () => {
-  const a = assets('https://github.com/o/r', '1.2.3');
+  const a = assets('https://github.com/o/r', '2.0');
   const linux = a.rows.find((r) => r.id === 'linux-x86_64');
-  assert.equal(linux.plain.href, 'https://github.com/o/r/releases/download/1.2.3/sqldiffer_1.2.3_linux-x86_64.zip');
-  assert.equal(linux.orcl.name, 'sqldiffer_1.2.3_withorcl_linux-x86_64.zip');
+  assert.equal(linux.plain.href, 'https://github.com/o/r/releases/download/2.0/sqldiffer_2.0_linux-x86_64.zip');
+  assert.equal(linux.orcl.name, 'sqldiffer_2.0_withorcl_linux-x86_64.zip');
   assert.deepEqual(a.rows.map((r) => r.id), ['linux-x86_64', 'win', 'macosx_arm', 'macosx_intel']);
 });
 

@@ -2,9 +2,9 @@ name: Build binaries for linux/macos/windows
 
 on:
   push:
-    # Sequence of patterns matched against refs/tags
+    # Release tags are MAJOR.MINOR (e.g. 2.0); the older X.Y.Z tags are not rebuilt
     tags:
-      - '[0-9]+.[0-9]+.[0-9]+'
+      - '[0-9]+.[0-9]+'
 
 permissions:
   contents: write
@@ -12,6 +12,9 @@ permissions:
 jobs:
   linux:
     runs-on: ubuntu-latest
+    outputs:
+      branch: ${{ steps.extract_branch.outputs.branch }}
+      upload_url: ${{ steps.create_release.outputs.upload_url }}
     #if: "!contains(github.event.head_commit.message, '[skip_build]')"
     steps:
     - uses: actions/checkout@v2
@@ -24,7 +27,7 @@ jobs:
       run: |
         docker build -f Dockerfile -t temp/sqloci:1.0 .
         cd /tmp && mkdir bin
-        cd /tmp/bin      
+        cd /tmp/bin
         mkdir bin_with_orcl bin_wo bin_with_orcl_wver bin_wo_wver
         docker create -ti --name sqloci temp/sqloci:1.0 bash
         docker cp sqloci:/root/go/src/sqldiffer/bin_with_orcl/schema_gen bin_with_orcl/
@@ -139,33 +142,33 @@ jobs:
         make all
         ls -ltr bin/
         mkdir /tmp/bin
-        cd bin && zip -r sqldiffer_${{ needs.linux.extract_branch.outputs.branch }}_withorcl_macosx_intel.zip * && cp sqldiffer_${{ needs.linux.extract_branch.outputs.branch }}_withorcl_macosx_intel.zip /tmp/bin/
-        unzip -l /tmp/bin/sqldiffer_${{ needs.linux.extract_branch.outputs.branch }}_withorcl_macosx_intel.zip
+        cd bin && zip -r sqldiffer_${{ needs.linux.outputs.branch }}_withorcl_macosx_intel.zip * && cp sqldiffer_${{ needs.linux.outputs.branch }}_withorcl_macosx_intel.zip /tmp/bin/
+        unzip -l /tmp/bin/sqldiffer_${{ needs.linux.outputs.branch }}_withorcl_macosx_intel.zip
         cd ..
         rm -rf bin
         make all_wo_orcl
         ls -ltr bin/
-        cd bin && zip -r sqldiffer_${{ needs.linux.extract_branch.outputs.branch }}_macosx_intel.zip * && cp sqldiffer_${{ needs.linux.extract_branch.outputs.branch }}_macosx_intel.zip /tmp/bin/
-        unzip -l /tmp/bin/sqldiffer_${{ needs.linux.extract_branch.outputs.branch }}_macosx_intel.zip        
+        cd bin && zip -r sqldiffer_${{ needs.linux.outputs.branch }}_macosx_intel.zip * && cp sqldiffer_${{ needs.linux.outputs.branch }}_macosx_intel.zip /tmp/bin/
+        unzip -l /tmp/bin/sqldiffer_${{ needs.linux.outputs.branch }}_macosx_intel.zip
     - name: upload darwin-intel artifact no oracle
       uses: softprops/action-gh-release@v2
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       with:
-        upload_url: ${{ needs.linux.create_release.outputs.upload_url }}
-        tag_name: ${{ needs.linux.extract_branch.outputs.branch }}
-        files: /tmp/bin/sqldiffer_${{ needs.linux.extract_branch.outputs.branch }}_macosx_intel.zip
-        asset_name: sqldiffer_${{ needs.linux.extract_branch.outputs.branch }}_macosx_intel.zip
+        upload_url: ${{ needs.linux.outputs.upload_url }}
+        tag_name: ${{ needs.linux.outputs.branch }}
+        files: /tmp/bin/sqldiffer_${{ needs.linux.outputs.branch }}_macosx_intel.zip
+        asset_name: sqldiffer_${{ needs.linux.outputs.branch }}_macosx_intel.zip
         asset_content_type: application/gzip
     - name: upload darwin-intel artifact with oracle
       uses: softprops/action-gh-release@v2
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       with:
-        upload_url: ${{ needs.linux.create_release.outputs.upload_url }}
-        tag_name: ${{ needs.linux.extract_branch.outputs.branch }}
-        files: /tmp/bin/sqldiffer_${{ needs.linux.extract_branch.outputs.branch }}_withorcl_macosx_intel.zip
-        asset_name: sqldiffer_${{ needs.linux.extract_branch.outputs.branch }}_withorcl_macosx_intel.zip
+        upload_url: ${{ needs.linux.outputs.upload_url }}
+        tag_name: ${{ needs.linux.outputs.branch }}
+        files: /tmp/bin/sqldiffer_${{ needs.linux.outputs.branch }}_withorcl_macosx_intel.zip
+        asset_name: sqldiffer_${{ needs.linux.outputs.branch }}_withorcl_macosx_intel.zip
         asset_content_type: application/gzip
   macos_arm:
     runs-on: ${{ matrix.os }}
@@ -195,24 +198,24 @@ jobs:
         make all
         ls -ltr bin/
         mkdir /tmp/bin
-        cd bin && zip -r sqldiffer_${{ needs.linux.extract_branch.outputs.branch }}_withorcl_macosx_arm.zip * && cp sqldiffer_${{ needs.linux.extract_branch.outputs.branch }}_withorcl_macosx_arm.zip /tmp/bin/
-        unzip -l /tmp/bin/sqldiffer_${{ needs.linux.extract_branch.outputs.branch }}_withorcl_macosx_arm.zip
+        cd bin && zip -r sqldiffer_${{ needs.linux.outputs.branch }}_withorcl_macosx_arm.zip * && cp sqldiffer_${{ needs.linux.outputs.branch }}_withorcl_macosx_arm.zip /tmp/bin/
+        unzip -l /tmp/bin/sqldiffer_${{ needs.linux.outputs.branch }}_withorcl_macosx_arm.zip
         cd ..
         rm -rf bin
         make all_wo_orcl
         ls -ltr bin/
-        cd bin && zip -r sqldiffer_${{ needs.linux.extract_branch.outputs.branch }}_macosx_arm.zip * && cp sqldiffer_${{ needs.linux.extract_branch.outputs.branch }}_macosx_arm.zip /tmp/bin/
-        unzip -l /tmp/bin/sqldiffer_${{ needs.linux.extract_branch.outputs.branch }}_macosx_arm.zip
+        cd bin && zip -r sqldiffer_${{ needs.linux.outputs.branch }}_macosx_arm.zip * && cp sqldiffer_${{ needs.linux.outputs.branch }}_macosx_arm.zip /tmp/bin/
+        unzip -l /tmp/bin/sqldiffer_${{ needs.linux.outputs.branch }}_macosx_arm.zip
 
     - name: upload darwin-arm artifact no oracle
       uses: softprops/action-gh-release@v2
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       with:
-        upload_url: ${{ needs.linux.create_release.outputs.upload_url }}
-        tag_name: ${{ needs.linux.extract_branch.outputs.branch }}
-        files: /tmp/bin/sqldiffer_${{ needs.linux.extract_branch.outputs.branch }}_macosx_arm.zip
-        asset_name: sqldiffer_${{ needs.linux.extract_branch.outputs.branch }}_macosx_arm.zip
+        upload_url: ${{ needs.linux.outputs.upload_url }}
+        tag_name: ${{ needs.linux.outputs.branch }}
+        files: /tmp/bin/sqldiffer_${{ needs.linux.outputs.branch }}_macosx_arm.zip
+        asset_name: sqldiffer_${{ needs.linux.outputs.branch }}_macosx_arm.zip
         asset_content_type: application/gzip
 
     - name: upload darwin-arm artifact with oracle
@@ -220,8 +223,8 @@ jobs:
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       with:
-        upload_url: ${{ needs.linux.create_release.outputs.upload_url }}
-        tag_name: ${{ needs.linux.extract_branch.outputs.branch }}
-        files: /tmp/bin/sqldiffer_${{ needs.linux.extract_branch.outputs.branch }}_withorcl_macosx_arm.zip
-        asset_name: sqldiffer_${{ needs.linux.extract_branch.outputs.branch }}_withorcl_macosx_arm.zip
+        upload_url: ${{ needs.linux.outputs.upload_url }}
+        tag_name: ${{ needs.linux.outputs.branch }}
+        files: /tmp/bin/sqldiffer_${{ needs.linux.outputs.branch }}_withorcl_macosx_arm.zip
+        asset_name: sqldiffer_${{ needs.linux.outputs.branch }}_withorcl_macosx_arm.zip
         asset_content_type: application/gzip

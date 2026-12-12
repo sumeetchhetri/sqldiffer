@@ -9,8 +9,8 @@ export function siteEnv(env) {
   baseUrl = ('/' + baseUrl + '/').replace(/\/{2,}/g, '/');
   const repoUrl = (env.SQLDIFFER_REPO_URL || 'https://github.com/sumeetchhetri/sqldiffer').replace(/\/+$/, '');
   const release = (env.SQLDIFFER_RELEASE_VERSION || '').trim() || null;
-  if (release && !/^\d+\.\d+\.\d+$/.test(release)) {
-    throw new Error(`SQLDIFFER_RELEASE_VERSION must be X.Y.Z, got "${release}"`);
+  if (release && !/^\d+\.\d+(\.\d+)?$/.test(release)) {
+    throw new Error(`SQLDIFFER_RELEASE_VERSION must be X.Y (or a pre-2.0 X.Y.Z), got "${release}"`);
   }
   return { siteUrl, baseUrl, repoUrl, release };
 }

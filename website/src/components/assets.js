@@ -1,4 +1,4 @@
-// Asset names are the ones .github/workflows/ci-release.yml attaches to every GitHub release (tag X.Y.Z).
+// Asset names are the ones .github/workflows/ci-release.yml attaches to every GitHub release (tag X.Y, e.g. 2.0).
 export const PLATFORMS = [
   { id: 'linux-x86_64', label: 'Linux x86-64' },
   { id: 'win', label: 'Windows x64' },

@@ -20,7 +20,7 @@ the repository settings).
 | `SQLDIFFER_SITE_URL` | `https://sumeetchhetri.github.io` | Site origin (deploys use the URL Pages reports) |
 | `SQLDIFFER_SITE_BASE` | `/sqldiffer/` | Base path; set but empty for `/` (custom domain) |
 | `SQLDIFFER_REPO_URL` | `https://github.com/sumeetchhetri/sqldiffer` | Source, edit and download links |
-| `SQLDIFFER_RELEASE_VERSION` | unset: links to the latest release | The `X.Y.Z` release the Downloads page names; the workflow sets the newest tag |
+| `SQLDIFFER_RELEASE_VERSION` | unset: links to the latest release | The `X.Y` release (e.g. `2.0`; pre-2.0 `X.Y.Z` tags also accepted) the Downloads page names; the workflow sets the newest tag |
 
 Writing docs: one page per file under `docs/`, ordered by `sidebar_position` in its front matter. Link to other pages
 with relative `.md` paths and to repository files with full GitHub URLs; the build fails on anything it cannot

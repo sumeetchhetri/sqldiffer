@@ -44,7 +44,7 @@ jobs:
         with: { name: schema-drift, path: drift.sql }
 ```
 
-Replace `<version>` with a release tag. Pass the password through `SQLDIFFER_PASSWORD` from a secret rather than
+Replace `<version>` with a release tag such as `2.0` (releases are tagged `X.Y`). Pass the password through `SQLDIFFER_PASSWORD` from a secret rather than
 `-w`, so it never appears in the process list or the log.
 
 ## Generate a release script
