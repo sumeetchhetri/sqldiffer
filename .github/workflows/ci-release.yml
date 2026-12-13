@@ -112,7 +112,7 @@ jobs:
     #if: "!contains(github.event.head_commit.message, '[skip_build]')"
     strategy:
       matrix:
-        os: [macOS-13]
+        os: [macos-15-intel]
     steps:
     - uses: actions/checkout@v2
     - name: Install deps
