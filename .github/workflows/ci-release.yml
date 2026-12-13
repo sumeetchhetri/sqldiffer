@@ -14,7 +14,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       branch: ${{ steps.extract_branch.outputs.branch }}
-      upload_url: ${{ steps.create_release.outputs.upload_url }}
     #if: "!contains(github.event.head_commit.message, '[skip_build]')"
     steps:
     - uses: actions/checkout@v2
@@ -54,58 +53,37 @@ jobs:
         cd /tmp/bin/bin_wo_wver
         zip -r sqldiffer_${{ steps.extract_branch.outputs.branch }}_win.zip schema_gen.exe diff_gen.exe
         unzip -l /tmp/bin/bin_wo_wver/sqldiffer_${{ steps.extract_branch.outputs.branch }}_win.zip
-    - name: Create Release
-      uses: elgohr/Github-Release-Action@v5
-      id: create_release
-      env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        draft: false
-        prerelease: false
-        release_name: Release ${{ steps.extract_branch.outputs.branch }}
-        title: Release ${{ steps.extract_branch.outputs.branch }}
-        tag_name: ${{ github.ref }}
+    # softprops/action-gh-release creates the release for the pushed X.Y tag on its first upload.
+    # (The old elgohr/Github-Release-Action step made its own release-<timestamp> tag and release.)
     - name: upload linux artifact no oracle
       uses: softprops/action-gh-release@v2
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       with:
-        upload_url: ${{ steps.create_release.outputs.upload_url }}
         tag_name: ${{ steps.extract_branch.outputs.branch }}
+        name: Release ${{ steps.extract_branch.outputs.branch }}
         files: /tmp/bin/bin_wo/sqldiffer_${{ steps.extract_branch.outputs.branch }}_linux-x86_64.zip
-        asset_name: sqldiffer_${{ steps.extract_branch.outputs.branch }}_linux-x86_64.zip
-        asset_content_type: application/gzip
     - name: upload windows artifact no oracle
       uses: softprops/action-gh-release@v2
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       with:
-        upload_url: ${{ steps.create_release.outputs.upload_url }}
         tag_name: ${{ steps.extract_branch.outputs.branch }}
         files: /tmp/bin/bin_wo_wver/sqldiffer_${{ steps.extract_branch.outputs.branch }}_win.zip
-        asset_name: sqldiffer_${{ steps.extract_branch.outputs.branch }}_win.zip
-        asset_content_type: application/gzip
     - name: upload linux artifact with oracle
       uses: softprops/action-gh-release@v2
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       with:
-        upload_url: ${{ steps.create_release.outputs.upload_url }}
         tag_name: ${{ steps.extract_branch.outputs.branch }}
         files: /tmp/bin/bin_with_orcl/sqldiffer_${{ steps.extract_branch.outputs.branch }}_withorcl_linux-x86_64.zip
-        asset_name: sqldiffer_${{ steps.extract_branch.outputs.branch }}_withorcl_linux-x86_64.zip
-        asset_content_type: application/gzip
     - name: upload windows artifact with oracle
       uses: softprops/action-gh-release@v2
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       with:
-        upload_url: ${{ steps.create_release.outputs.upload_url }}
         tag_name: ${{ steps.extract_branch.outputs.branch }}
         files: /tmp/bin/bin_with_orcl_wver/sqldiffer_${{ steps.extract_branch.outputs.branch }}_withorcl_win.zip
-        asset_name: sqldiffer_${{ steps.extract_branch.outputs.branch }}_withorcl_win.zip
-        asset_content_type: application/gzip
   macos_intel:
     runs-on: ${{ matrix.os }}
     needs: linux
@@ -155,21 +133,15 @@ jobs:
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       with:
-        upload_url: ${{ needs.linux.outputs.upload_url }}
         tag_name: ${{ needs.linux.outputs.branch }}
         files: /tmp/bin/sqldiffer_${{ needs.linux.outputs.branch }}_macosx_intel.zip
-        asset_name: sqldiffer_${{ needs.linux.outputs.branch }}_macosx_intel.zip
-        asset_content_type: application/gzip
     - name: upload darwin-intel artifact with oracle
       uses: softprops/action-gh-release@v2
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       with:
-        upload_url: ${{ needs.linux.outputs.upload_url }}
         tag_name: ${{ needs.linux.outputs.branch }}
         files: /tmp/bin/sqldiffer_${{ needs.linux.outputs.branch }}_withorcl_macosx_intel.zip
-        asset_name: sqldiffer_${{ needs.linux.outputs.branch }}_withorcl_macosx_intel.zip
-        asset_content_type: application/gzip
   macos_arm:
     runs-on: ${{ matrix.os }}
     needs: linux
@@ -212,19 +184,13 @@ jobs:
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       with:
-        upload_url: ${{ needs.linux.outputs.upload_url }}
         tag_name: ${{ needs.linux.outputs.branch }}
         files: /tmp/bin/sqldiffer_${{ needs.linux.outputs.branch }}_macosx_arm.zip
-        asset_name: sqldiffer_${{ needs.linux.outputs.branch }}_macosx_arm.zip
-        asset_content_type: application/gzip
 
     - name: upload darwin-arm artifact with oracle
       uses: softprops/action-gh-release@v2
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       with:
-        upload_url: ${{ needs.linux.outputs.upload_url }}
         tag_name: ${{ needs.linux.outputs.branch }}
         files: /tmp/bin/sqldiffer_${{ needs.linux.outputs.branch }}_withorcl_macosx_arm.zip
-        asset_name: sqldiffer_${{ needs.linux.outputs.branch }}_withorcl_macosx_arm.zip
-        asset_content_type: application/gzip
